@@ -180,14 +180,16 @@ proc systemRoots*(): nil Roots =
     release(r)
     return nil
   when defined(macosx):
-    var arr: CFArrayRef = nil
-    if SecTrustCopyAnchorCertificates(addr arr) == 0 and arr != nil:
-      for i in 0 ..< CFArrayGetCount(arr):
-        let d = SecCertificateCopyData(CFArrayGetValueAtIndex(arr, i))
-        if d != nil:
-          addDer(r, CFDataGetBytePtr(d), CFDataGetLength(d))
-          CFRelease(d)
-      CFRelease(arr)
+    var copied: CFArrayRef = nil
+    if SecTrustCopyAnchorCertificates(addr copied) == 0:
+      let arr = copied
+      if arr != nil:
+        for i in 0 ..< CFArrayGetCount(arr):
+          let d = SecCertificateCopyData(CFArrayGetValueAtIndex(arr, i))
+          if d != nil:
+            addDer(r, CFDataGetBytePtr(d), CFDataGetLength(d))
+            CFRelease(d)
+        CFRelease(arr)
   elif defined(windows):
     # ROOT (the machine's and user's roots) and AuthRoot (third-party roots
     # Windows has fetched so far; it fetches more only for its own verifier).

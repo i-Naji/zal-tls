@@ -154,12 +154,14 @@ proc generate*(k: var KxKey; g: KxGroup; share: Bytes): bool =
     if c == nil: return
     var key: PkeyRef = nil
     if EVP_PKEY_CTX_kem_set_params(c, NidMlKem768) == 1 and EVP_PKEY_keygen_init(c) == 1 and
-       EVP_PKEY_keygen(c, addr key) == 1 and key != nil:
-      k.kem = key
-      var n = csize_t(MlKemPub)
-      if EVP_PKEY_get_raw_public_key(key, share, addr n) == 1 and n == csize_t(MlKemPub):
-        X25519_keypair(addr share[MlKemPub], addr k.x[0])
-        result = true
+       EVP_PKEY_keygen(c, addr key) == 1:
+      let made = key
+      if made != nil:
+        k.kem = made
+        var n = csize_t(MlKemPub)
+        if EVP_PKEY_get_raw_public_key(made, share, addr n) == 1 and n == csize_t(MlKemPub):
+          X25519_keypair(addr share[MlKemPub], addr k.x[0])
+          result = true
     EVP_PKEY_CTX_free(c)
 
 proc complete*(k: var KxKey; peer: Bytes; peerLen: int;
