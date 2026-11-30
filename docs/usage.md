@@ -66,11 +66,12 @@ underneath and sends its records through it: that is TLS inside a tunnel,
 or TLS over a layer of your own installed with zal-net's `install`.
 `examples/customstream.nim` counts the bytes that cross the socket that way.
 
-The configurations from `zal_tls` keep no session store and no ticketer, so
-they neither resume nor take 0-RTT. To turn that on, set the fields of the
-raw configuration through `unsafeBorrowConfig` (`zal_tls/config/owned`)
-before the first connection, as `tests/stream/tconnresume.nim` does.
-0-RTT can be replayed by an attacker: send only idempotent requests that way.
+A client configuration resumes sessions after `keepSessions(config)`, and a
+server hands out tickets after `issueTickets(config)`; call either before
+the first connection. `keepSessions(config, earlyData = true)` and
+`issueTickets(config, maxEarlyData = n)` turn on 0-RTT, as
+`tests/stream/tconnresume.nim` does. 0-RTT can be replayed by an attacker:
+send only idempotent requests that way.
 
 ## The raw tier
 

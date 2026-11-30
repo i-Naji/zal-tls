@@ -21,7 +21,7 @@
 # handshake they drive themselves import `zal_tls/raw`.
 #
 # Do not import this module as `tls`: Nimony confuses the alias with the
-# re-exported module (zal-net tests/compiler c43/c44).
+# re-exported module (zal-net tests/known c43/c44).
 
 import zal_net/buffers
 import zal_net/errors as neterrors

@@ -8,7 +8,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 set -- "${1:-$HERE/build/aws-lc}" $(cat "$HERE/ci/aws-lc.ref")
-DIR=$1 TAG=$2 COMMIT=$3    # $4: the release tarball's SHA-256 (awslc-setup.ps1)
+DIR=$1 TAG=$2 COMMIT=$3    # $4, the release tarball's SHA-256, is for a download and unused here
 mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
 if [ ! -d "$DIR/src/.git" ]; then
