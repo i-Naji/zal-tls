@@ -31,6 +31,7 @@
 - The result-returning configuration constructors in `config/owned` are `tryNewClientConfig` and `tryNewServerConfig`.
 - The stream tests run on a secured `Conn`; `tests/interop.sh` and its Go peer are removed, because the programs it drove are not in this repository.
 - `keepSessions` and `issueTickets` turn on session resumption, and 0-RTT when asked, for the configurations from `zal_tls`.
+- Raw `TlsStream` reads and writes take `openArray[byte]` (`recvInto(s, buf)`, `sendFrom(s, data)`), and so do the `recv` and `send` of a layer under `secure`. `connectTls`, `takeClient` and `trySecure` take the 0-RTT request as `early: openArray[byte]`.
 
 ### Moving from the old API
 
