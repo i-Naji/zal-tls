@@ -110,6 +110,37 @@ proc finish(s: SecuredPtr; c: var netconn.Conn; code: int): int =
     discard setBackgroundLease(addr s.stream, BackgroundLease(
       context: s, acquire: retainLayer, drop: releaseLayer))
 
+template handshakeOn(connection: var netconn.Conn; s: SecuredPtr;
+                     overLayer, overSocket: untyped): int =
+  ## What both ends share: TLS goes over the layer in place if there is one
+  ## (`under`), over the socket otherwise (`socket`), and the new layer is
+  ## installed whatever the handshake said.
+  block:
+    var belowOps: nil StreamOpsPtr = nil
+    let below = takeLayer(connection, belowOps, s.innerRelease)
+    var code = 0
+    var tcp = default(rawtcp.TcpStream)
+    var adopted = true
+    if below != nil and belowOps != nil:
+      s.inner = below
+      let under {.inject.} = unsafeBorrowStream(below, belowOps)
+      code = overLayer
+    else:
+      var fd = releaseDescriptor(connection)
+      adopted = adoptTcp(addr tcp, fd, 0)
+      if adopted:
+        let socket {.inject.} = addr tcp
+        code = overSocket
+    if adopted:
+      code = finish(s, connection, code)
+      # A handshake refused before it began (a cancelled token) never took
+      # the socket. Close it here, after `finish` told the token about it.
+      if tcp.isOpen: close(addr tcp)
+    else:
+      releaseLayer(s)
+      code = neterrors.ResourceClosed
+    code
+
 proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;
                 dl: Deadline = never; early: openArray[byte] = []): int {.passive.} =
   ## The client handshake with the failure as a code: 0, or a negative zal
@@ -121,68 +152,35 @@ proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverNam
   ## An attacker can replay 0-RTT, so only an idempotent request belongs there.
   let s = newSecured()
   s.client = config
-  var belowOps: nil StreamOpsPtr = nil
-  let below = takeLayer(connection, belowOps, s.innerRelease)
-  var code = 0
-  var tcp = default(rawtcp.TcpStream)
-  if below != nil and belowOps != nil:
-    s.inner = below
-    code = unsafeWrapClient(addr s.stream, unsafeBorrowStream(below, belowOps),
-                            unsafeBorrowConfig(config), serverName,
-                            budget(connection, dl), tok = cancelToken(connection))
-  else:
-    var fd = releaseDescriptor(connection)
-    if not adoptTcp(addr tcp, fd, 0):
-      releaseLayer(s)
-      return neterrors.ResourceClosed
-    code = takeClient(addr s.stream, addr tcp, unsafeBorrowConfig(config), serverName,
-                      budget(connection, dl), tok = cancelToken(connection),
-                      early = early)
-  result = finish(s, connection, code)
-  # A handshake refused before it began (a cancelled token) never took the
-  # socket. Close it here, after `finish` has told the token about it.
-  if tcp.isOpen: close(addr tcp)
+  let until = budget(connection, dl)
+  let stop = cancelToken(connection)
+  result = handshakeOn(connection, s,
+    unsafeWrapClient(addr s.stream, under, unsafeBorrowConfig(config), serverName,
+                     until, tok = stop, early = early),
+    takeClient(addr s.stream, socket, unsafeBorrowConfig(config), serverName,
+               until, tok = stop, early = early))
 
 proc trySecure*(connection: var netconn.Conn; config: ServerConfigRef;
                 dl: Deadline = never): int {.passive.} =
   ## The server handshake with the failure as a code.
   let s = newSecured()
   s.server = config
-  var belowOps: nil StreamOpsPtr = nil
-  let below = takeLayer(connection, belowOps, s.innerRelease)
-  var code = 0
-  var tcp = default(rawtcp.TcpStream)
-  if below != nil and belowOps != nil:
-    s.inner = below
-    code = unsafeWrapServer(addr s.stream, unsafeBorrowStream(below, belowOps),
-                            unsafeBorrowConfig(config),
-                            budget(connection, dl), tok = cancelToken(connection))
-  else:
-    var fd = releaseDescriptor(connection)
-    if not adoptTcp(addr tcp, fd, 0):
-      releaseLayer(s)
-      return neterrors.ResourceClosed
-    code = acceptTls(addr s.stream, addr tcp, unsafeBorrowConfig(config),
-                     budget(connection, dl), tok = cancelToken(connection))
-  result = finish(s, connection, code)
-  # A handshake refused before it began (a cancelled token) never took the
-  # socket. Close it here, after `finish` has told the token about it.
-  if tcp.isOpen: close(addr tcp)
+  let until = budget(connection, dl)
+  let stop = cancelToken(connection)
+  result = handshakeOn(connection, s,
+    unsafeWrapServer(addr s.stream, under, unsafeBorrowConfig(config), until, tok = stop),
+    acceptTls(addr s.stream, socket, unsafeBorrowConfig(config), until, tok = stop))
 
 proc secure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;
              dl: Deadline = never) {.passive, raises.} =
   ## Run the client handshake on a connected `Conn` and verify the server
   ## against `serverName`. `dl` bounds the handshake. A failure raises and
   ## leaves the connection closed.
-  let code = trySecure(connection, config, serverName, dl)
-  checkTls(code)
-  if code != 0: raise ProtocolError
+  checkTls(trySecure(connection, config, serverName, dl))
 
 proc secure*(connection: var netconn.Conn; config: ServerConfigRef; dl: Deadline = never) {.passive, raises.} =
   ## Run the server handshake on an accepted `Conn`.
-  let code = trySecure(connection, config, dl)
-  checkTls(code)
-  if code != 0: raise ProtocolError
+  checkTls(trySecure(connection, config, dl))
 
 proc secured(c: netconn.Conn): nil SecuredPtr =
   ## The TLS layer of `c`, recognised by its operation table.

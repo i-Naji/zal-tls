@@ -34,6 +34,7 @@
 - Raw `TlsStream` reads and writes take `openArray[byte]` (`recvInto(s, buf)`, `sendFrom(s, data)`), and so do the `recv` and `send` of a layer under `secure`. `connectTls`, `takeClient` and `trySecure` take the 0-RTT request as `early: openArray[byte]`.
 - `Aead`, `HpkeCtx` and `KxKey` wipe themselves at the end of their scope and cannot be copied; `clear` stays for memory from `alloc`.
 - A record write takes the state lock twice instead of seven times when no control record is owed, and a free writer gate without a parked call.
+- `trySecure` sends its first request when TLS runs over another layer too (it was dropped there), and `unsafeWrapClient` takes `early`.
 
 ### Moving from the old API
 

@@ -429,9 +429,11 @@ proc takeClient*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ClientConfigPtr;
 
 proc unsafeWrapClient*(s: TlsStreamPtr; underlying: StreamView; cfg: ClientConfigPtr;
                  serverName: string; deadline = never;
-                 handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil): int {.passive.} =
+                 handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil;
+                 early: openArray[byte] = []): int {.passive.} =
   ## Borrow a transport. It must outlive s and every pending TLS operation.
   ## On failure, close(s) releases TLS state but does not close the transport.
+  ## `early` as for `connectTls`.
   if s.initialized: return ResourceBusy
   if not isOpen(underlying): return ResourceClosed
   retain(tok)
@@ -441,8 +443,7 @@ proc unsafeWrapClient*(s: TlsStreamPtr; underlying: StreamView; cfg: ClientConfi
   s.customTransport = true
   s.transport = underlying
   if not initClient(s.conn, cfg, serverName): return fail(s, TlsFailed - alInternalError)
-  var sent = 0
-  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), nil, 0, sent, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
 
 proc unsafeWrapServer*(s: TlsStreamPtr; underlying: StreamView; cfg: ServerConfigPtr;
                  deadline = never; handshakeMs = DefaultHandshakeMs;

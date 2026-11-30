@@ -6,6 +6,7 @@
 import std/[assertions, syncio]
 import zal_net
 import zal_net/raw/tcp as rawtcp
+import zal_net/buffers
 import zal_tls
 
 type
@@ -106,6 +107,20 @@ proc talk(client: ClientConfig; listener: ptr Listener; shared: Shared; mine: Me
   close c
   assert mine.releases == 1, "a second close releases nothing"
 
+proc talkEarly(client: ClientConfig; listener: ptr Listener; shared: Shared; mine: MeterPtr) {.passive, raises.} =
+  ## A first request handed to the handshake crosses the layer as well.
+  var c = connect("127.0.0.1", listener[].port, afterMs(5000))
+  c.renew afterMs(5000)
+  meter(c, mine)
+  var request = "zero\n"
+  let code = trySecure(c, client, "test.example",
+                       early = readable(bytesPtr(cast[pointer](request.toCString)), request.len))
+  assert code == 0, $code
+  assert c.readLine() == "echo zero"
+  c.shutdownWrite()
+  assert c.readLine() == ""
+  assert wait(addr shared.done, afterMs(5000)) == wrReady
+
 proc main() {.passive.} =
   try:
     let client = newClientConfig(pemTrust(text("tests/data/root.pem")))
@@ -124,6 +139,17 @@ proc main() {.passive.} =
     assert mine.sent == shared.server.received and mine.received == shared.server.sent,
       "every byte went through both layers"
     dealloc(mine)
+    dealloc(shared.server)
+
+    # The request given to the handshake is not lost under a layer.
+    let early = newMeter()
+    shared.server = newMeter()
+    shared.lines = 0
+    clearEvent(addr shared.done)
+    assert trySpawnTask(echoLines(addr listener, shared))
+    talkEarly(client, addr listener, shared, early)
+    assert shared.failure == Success and shared.lines == 1
+    dealloc(early)
     dealloc(shared.server)
 
     # A refused name fails the handshake; the layer goes with the connection.
