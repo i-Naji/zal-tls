@@ -32,6 +32,7 @@
 - The stream tests run on a secured `Conn`; `tests/interop.sh` and its Go peer are removed, because the programs it drove are not in this repository.
 - `keepSessions` and `issueTickets` turn on session resumption, and 0-RTT when asked, for the configurations from `zal_tls`.
 - Raw `TlsStream` reads and writes take `openArray[byte]` (`recvInto(s, buf)`, `sendFrom(s, data)`), and so do the `recv` and `send` of a layer under `secure`. `connectTls`, `takeClient` and `trySecure` take the 0-RTT request as `early: openArray[byte]`.
+- `Aead`, `HpkeCtx` and `KxKey` wipe themselves at the end of their scope and cannot be copied; `clear` stays for memory from `alloc`.
 
 ### Moving from the old API
 

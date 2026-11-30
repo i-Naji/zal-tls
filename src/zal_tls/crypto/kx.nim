@@ -24,8 +24,8 @@ type
     kxX25519, kxSecp256r1, kxX25519MlKem768
 
   KxKey* = object
-    ## A client's private share. `clear` wipes it.
-    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
+    ## A client's private share. It wipes itself when it goes out of scope;
+    ## in memory from `alloc`, `clear` it. Cannot be copied.
     group*: KxGroup
     x: array[32, byte]               # X25519 private key (X25519, hybrid)
     ec: nil ptr EcKeyObj             # P-256 key
@@ -131,6 +131,9 @@ proc clear*(k: var KxKey) =
   k.ec = nil
   EVP_PKEY_free(k.kem)
   k.kem = nil
+
+proc `=destroy`(k: var KxKey) = clear(k)
+proc `=wasMoved`(k: var KxKey) {.nodestroy, inline.} = zeroMem(addr k, sizeof(k))
 
 proc generate*(k: var KxKey; g: KxGroup; share: Bytes): bool =
   ## A fresh private share; its public part (`clientShareLen(g)` bytes) at `share`.

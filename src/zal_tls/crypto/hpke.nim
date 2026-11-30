@@ -12,8 +12,8 @@ type
   HpkeAead {.importc: "EVP_HPKE_AEAD", header: "<openssl/hpke.h>", incompleteStruct.} = object
 
   HpkeCtx* = object
-    ## One HPKE context (a sender's or a recipient's). `clear` wipes it.
-    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
+    ## One HPKE context (a sender's or a recipient's). It wipes itself when it
+    ## goes out of scope; in memory from `alloc`, `clear` it. Cannot be copied.
     ctx: HpkeCtxC
     live: bool
 
@@ -46,6 +46,9 @@ proc clear*(h: var HpkeCtx) =
   ## Wipe the context. Safe to call twice.
   if h.live: EVP_HPKE_CTX_cleanup(addr h.ctx)
   h.live = false
+
+proc `=destroy`(h: var HpkeCtx) = clear(h)
+proc `=wasMoved`(h: var HpkeCtx) {.nodestroy, inline.} = zeroMem(addr h, sizeof(h))
 
 proc setupSender*(h: var HpkeCtx; peerPub: Bytes; info: Bytes;
                   infoLen: int; enc: Bytes): bool =

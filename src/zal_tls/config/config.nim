@@ -281,10 +281,8 @@ proc newEchKey*(configId: int; publicName: string; maxNameLen = 32; entropy: Ent
   var k = default(KxKey)
   var pub = default(array[32, byte])
   if not setPrivate(k, kxX25519, ptrOf(result.priv), ptrOf(pub)):
-    clear(k)
     wipeBytes(ptrOf(result.priv), result.priv.len)
     return
-  clear(k)
   result.config = newSeq[byte](64 + publicName.len)
   var w = initWriter(bytesOf(result.config), 0, result.config.len)
   writeEchConfig(w, configId, ptrOf(pub), publicName, maxNameLen)

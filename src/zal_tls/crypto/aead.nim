@@ -14,8 +14,8 @@ type
     aeadAes128Gcm, aeadAes256Gcm, aeadChaCha20Poly1305
 
   Aead* = object
-    ## One key. Embeddable; call `clear` before it goes away.
-    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
+    ## One key. It wipes itself when it goes out of scope; memory from
+    ## `alloc` has no scope, so `clear` it there. Cannot be copied.
     ctx: EvpAeadCtx
     alg*: AeadAlg
     live: bool
@@ -50,6 +50,9 @@ proc clear*(a: var Aead) =
   if a.live: EVP_AEAD_CTX_cleanup(addr a.ctx)
   wipeBytes(addr a.ctx, sizeof(a.ctx))
   a.live = false
+
+proc `=destroy`(a: var Aead) = clear(a)
+proc `=wasMoved`(a: var Aead) {.nodestroy, inline.} = zeroMem(addr a, sizeof(a))
 
 proc init*(a: var Aead; alg: AeadAlg; key: Bytes; keyLen: int): bool =
   ## False for a key of the wrong length.
