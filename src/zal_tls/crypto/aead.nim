@@ -15,7 +15,7 @@ type
 
   Aead* = object
     ## One key. Embeddable; call `clear` before it goes away.
-    ## Owns C state: pass by `var` or pointer, never copy (c35).
+    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
     ctx: EvpAeadCtx
     alg*: AeadAlg
     live: bool

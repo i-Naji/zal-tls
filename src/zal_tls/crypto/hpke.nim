@@ -13,7 +13,7 @@ type
 
   HpkeCtx* = object
     ## One HPKE context (a sender's or a recipient's). `clear` wipes it.
-    ## Owns C state: pass by `var` or pointer, never copy (c35).
+    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
     ctx: HpkeCtxC
     live: bool
 

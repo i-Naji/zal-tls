@@ -25,7 +25,7 @@ type
 
   KxKey* = object
     ## A client's private share. `clear` wipes it.
-    ## Owns C state: pass by `var` or pointer, never copy (c35).
+    ## Owns C state, so it cannot be copied: pass by `var` or pointer.
     group*: KxGroup
     x: array[32, byte]               # X25519 private key (X25519, hybrid)
     ec: nil ptr EcKeyObj             # P-256 key
