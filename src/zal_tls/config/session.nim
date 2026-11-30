@@ -125,11 +125,9 @@ proc reserveTicket(s: var MemoryStore) =
 
 proc dropAt(s: var MemoryStore; i: int) =
   wipe(s.tickets[i].psk)                         # the seq's buffer keeps no stale PSK
-  var j = i
-  while j + 1 < s.tickets.len:
+  for j in i ..< s.tickets.len - 1:
     var next = move(s.tickets[j + 1])
     s.tickets[j] = move(next)
-    j = j + 1
   wipe(s.tickets[s.tickets.len - 1].psk)
   s.tickets.setLen(s.tickets.len - 1)
 
@@ -442,8 +440,7 @@ proc replayFirstUse(ctx: nil pointer; id: Bytes; n: int; nowMs, ttlMs: int64): b
   acquire(m.lock)
   var free = -1
   var seen = false
-  var i = 0
-  while i < 16:                             # a short probe: full of live ones means "refuse"
+  for i in 0 ..< 16:                        # a short probe: full of live ones means "refuse"
     let j = (start + i) mod m.slots.len
     let live = m.slots[j].expiresMs > nowMs
     var same = live
@@ -454,7 +451,6 @@ proc replayFirstUse(ctx: nil pointer; id: Bytes; n: int; nowMs, ttlMs: int64): b
       seen = true
       break
     if not live and free < 0: free = j
-    i = i + 1
   if not seen and free >= 0:
     for k in 0 ..< 16: m.slots[free].key[k] = d[k]
     m.slots[free].expiresMs = nowMs + ttlMs

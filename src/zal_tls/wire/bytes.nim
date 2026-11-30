@@ -149,7 +149,5 @@ proc finish24*(w: var Writer; at: int) =
 
 proc putStr*(w: var Writer; s: string) =
   ## The bytes of `s` (no length).
-  var i = 0
-  while i < s.len:
+  for i in 0 ..< s.len:
     put8(w, ord(s[i]))
-    i = i + 1

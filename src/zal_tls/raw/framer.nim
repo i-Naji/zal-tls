@@ -159,8 +159,7 @@ proc tlsSeal(r: Relay; d: DirectionPtr): bool =
     n = keyUpdate(t.conn, false, at(ptrOf(d.pre), d.preLen), PreCap - d.preLen)
   d.preLen = d.preLen + n
   let b = bufOf(d)
-  var i = 0
-  while i < d.nspans:
+  for i in 0 ..< d.nspans:
     let off = d.spans[i].off
     let len = d.spans[i].len
     let start = off - RecordHeaderLen
@@ -176,7 +175,6 @@ proc tlsSeal(r: Relay; d: DirectionPtr): bool =
       if start < d.wEnd: return false
       moveMem(bufAt(d, d.wEnd), bufAt(d, start), m)
       d.wEnd = d.wEnd + m
-    i = i + 1
   result = true
 
 proc tlsFinish(r: Relay; d: DirectionPtr): bool =
@@ -300,8 +298,7 @@ proc kSeal(r: Relay; d: DirectionPtr): bool =
     for x in [22'u8, 5, 24, 0, 0, 1, 0]:          # [type, length, KeyUpdate(update_not_requested)]
       d.pre[d.preLen] = x
       d.preLen = d.preLen + 1
-  var i = 0
-  while i < d.nspans:
+  for i in 0 ..< d.nspans:
     let off = d.spans[i].off
     let len = d.spans[i].len
     if i == 0:
@@ -313,7 +310,6 @@ proc kSeal(r: Relay; d: DirectionPtr): bool =
       if off < d.wEnd: return false
       moveMem(bufAt(d, d.wEnd), bufAt(d, off), len)
       d.wEnd = d.wEnd + len
-    i = i + 1
   result = true
 
 proc kWritePrefix(r: Relay; d: DirectionPtr): int =

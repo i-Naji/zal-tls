@@ -40,10 +40,8 @@ proc install*(p: var Protection; suite: Suite; secret: Secret): bool =
 proc nonce(p: Protection; n: var array[12, byte]) =
   ## iv XOR the 64-bit sequence number, big-endian, right-aligned (5.3).
   n = p.iv
-  var i = 0
-  while i < 8:
+  for i in 0 ..< 8:
     n[4 + i] = n[4 + i] xor byte((p.seq shr uint64(8 * (7 - i))) and 0xff)
-    i = i + 1
 
 proc writePlainHeader*(buf: Bytes; off: int; ctype, len: int; first: bool) =
   ## An unprotected record's header: legacy_record_version is 0x0301 for
@@ -76,10 +74,8 @@ proc sealRecord*(p: var Protection; buf: Bytes; off, len: int;
     return 0
   let body = off + RecordHeaderLen
   buf[body + len] = byte(ctype)
-  var i = 0
-  while i < pad:
+  for i in 0 ..< pad:
     buf[body + len + 1 + i] = 0
-    i = i + 1
   let total = inner + AeadTagLen
   buf[off] = byte(ctApplicationData)
   buf[off + 1] = 3

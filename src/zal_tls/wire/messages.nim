@@ -84,10 +84,8 @@ proc header(r: var Reader; typ: int; len: int): bool =
 
 proc toStr(r: Reader): string =
   result = newString(r.left)
-  var i = 0
-  while i < r.left:
+  for i in 0 ..< r.left:
     result[i] = char(r.p[r.pos + i])
-    i = i + 1
 
 proc pairs16(l: var Reader; outp: var seq[int]): bool =
   ## A list of 16-bit values filling `l`; false if its length is odd or 0.
@@ -580,15 +578,11 @@ proc signedContent*(server: bool; transcriptHash: Bytes; hashLen: int;
   ## a 0 byte, the transcript hash. `outp` needs 64 + 34 + 48 bytes.
   const serverCtx = "TLS 1.3, server CertificateVerify"
   const clientCtx = "TLS 1.3, client CertificateVerify"
-  var i = 0
-  while i < 64:
+  for i in 0 ..< 64:
     outp[i] = 0x20
-    i = i + 1
   let ctx = if server: serverCtx else: clientCtx
-  var j = 0
-  while j < ctx.len:
+  for j in 0 ..< ctx.len:
     outp[64 + j] = byte(ctx[j])
-    j = j + 1
   outp[64 + ctx.len] = 0
   copyMem(addr outp[65 + ctx.len], transcriptHash, hashLen)
   result = 65 + ctx.len + hashLen
