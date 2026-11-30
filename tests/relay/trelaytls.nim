@@ -386,7 +386,7 @@ proc earlyRoundTrip(port: uint16; early, skip: int; label: string) {.passive.} =
   var first = newSeq[byte](early)
   for i in 0 ..< early: first[i] = pattern(i)
   expect(connectTls("127.0.0.1", port, addr gClient, addr s, "test.example",
-                    earlyData = addr first[0], earlyLen = early) == 0, label & ": connect")
+                    early = first) == 0, label & ": connect")
   var buf = newSeq[byte](20000)
   var sent = early
   var rest = 20000 - early

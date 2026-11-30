@@ -71,5 +71,5 @@ proc connect*(config: ClientConfig; host: string; port: uint16; request: openArr
   ## can replay: idempotent requests only.
   result = connect(host, port, dl, stop)
   let code = trySecure(result, config, (if serverName.len > 0: serverName else: host),
-                       dl, dataPtr(request), request.len)
+                       dl, request)
   checkTls(code)

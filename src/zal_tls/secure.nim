@@ -111,13 +111,12 @@ proc finish(s: SecuredPtr; c: var netconn.Conn; code: int): int =
       context: s, acquire: retainLayer, drop: releaseLayer))
 
 proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;
-                dl: Deadline = never; earlyData: nil pointer = nil;
-                earlyLen = 0): int {.passive.} =
+                dl: Deadline = never; early: openArray[byte] = []): int {.passive.} =
   ## The client handshake with the failure as a code: 0, or a negative zal
   ## error. For callers that cannot raise, such as a server's accept hook.
   ## A failure closes the connection.
   ##
-  ## `earlyData` is sent with the handshake as 0-RTT when the configuration
+  ## `early` is sent with the handshake as 0-RTT when the configuration
   ## holds a ticket that allows it, and right after the handshake otherwise.
   ## An attacker can replay 0-RTT, so only an idempotent request belongs there.
   let s = newSecured()
@@ -138,7 +137,7 @@ proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverNam
       return neterrors.ResourceClosed
     code = takeClient(addr s.stream, addr tcp, unsafeBorrowConfig(config), serverName,
                       budget(connection, dl), tok = cancelToken(connection),
-                      earlyData = earlyData, earlyLen = earlyLen)
+                      early = early)
   result = finish(s, connection, code)
   # A handshake refused before it began (a cancelled token) never took the
   # socket. Close it here, after `finish` has told the token about it.

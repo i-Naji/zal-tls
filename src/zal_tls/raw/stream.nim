@@ -337,6 +337,10 @@ proc sealApplication(s: TlsStreamPtr; p: pointer; size: int): int =
 proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
                tok: nil CancelToken = nil): int {.passive.}
 
+proc earlyStart(early: openArray[byte]): nil pointer {.inline.} =
+  if early.len == 0: result = nil
+  else: result = dataPtr(early)
+
 proc clientHandshake(s: TlsStreamPtr; deadline: Deadline; handshakeMs: int;
                      earlyData: nil pointer; earlyLen: int;
                      tok: nil CancelToken): int {.passive.} =
@@ -356,14 +360,14 @@ proc clientHandshake(s: TlsStreamPtr; deadline: Deadline; handshakeMs: int;
 
 proc connectTls*(host: string; port: uint16; cfg: ClientConfigPtr; s: TlsStreamPtr;
                  serverName = ""; deadline = never; timeoutMs = 10_000;
-                 handshakeMs = DefaultHandshakeMs; earlyData: nil pointer = nil; earlyLen = 0;
+                 handshakeMs = DefaultHandshakeMs; early: openArray[byte] = [];
                  tok: nil CancelToken = nil): int {.passive.} =
   ## Connect to host:port and run the handshake (verifying `serverName`,
   ## or `host` when it is ""), within `handshakeMs` and `deadline`: 0,
   ## a negative TCP/resolver result (including IoTimedOut), or
   ## TlsFailed - alert / TlsEof. With the configuration's session store the
   ## connection resumes when it holds a ticket (`s.conn.resumed`).
-  ## `earlyData`: the first bytes to send. As 0-RTT right after the
+  ## `early`: the first bytes to send. As 0-RTT right after the
   ## ClientHello when a ticket allows (`cfg.earlyData`) — replayable by an
   ## attacker: idempotent requests only — or, where the server refuses them
   ## or no ticket fits, after the handshake; either way the server's
@@ -384,7 +388,7 @@ proc connectTls*(host: string; port: uint16; cfg: ClientConfigPtr; s: TlsStreamP
   if connectionCode != 0: return fail(s, connectionCode)
   if not initClient(s.conn, cfg, if serverName.len > 0: serverName else: host):
     return fail(s, TlsFailed - alInternalError)
-  result = clientHandshake(s, deadline, handshakeMs, earlyData, earlyLen, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
 
 proc acceptTls*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ServerConfigPtr; deadline = never;
                 handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil): int {.passive.} =
@@ -406,10 +410,10 @@ proc acceptTls*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ServerConfigPtr; deadli
 proc takeClient*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ClientConfigPtr;
                  serverName: string; deadline = never;
                  handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil;
-                 earlyData: nil pointer = nil; earlyLen = 0): int {.passive.} =
+                 early: openArray[byte] = []): int {.passive.} =
   ## Transfer an already-connected quiescent TCP owner and use direct I/O.
   ## Pre-initialization rejection preserves tcp; started handshakes consume it.
-  ## `earlyData` as for `connectTls`.
+  ## `early` as for `connectTls`.
   if s.initialized: return ResourceBusy
   if not tcp[].isOpen: return ResourceClosed
   retain(tok)
@@ -418,7 +422,7 @@ proc takeClient*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ClientConfigPtr;
   initState(s)
   s.tcp = takeTcp(tcp)
   if not initClient(s.conn, cfg, serverName): return fail(s, TlsFailed - alInternalError)
-  result = clientHandshake(s, deadline, handshakeMs, earlyData, earlyLen, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
 
 proc unsafeWrapClient*(s: TlsStreamPtr; underlying: StreamView; cfg: ClientConfigPtr;
                  serverName: string; deadline = never;

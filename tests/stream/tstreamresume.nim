@@ -68,7 +68,7 @@ proc request(port: uint16; req: string; asEarly: bool): string {.passive.} =
   var s = default(TlsStream)
   var r = req
   let rc = if asEarly: connectTls("127.0.0.1", port, addr gClient, addr s, "test.example",
-                                  earlyData = cast[pointer](r.toCString), earlyLen = r.len)
+                                  early = readable(bytesPtr(cast[pointer](r.toCString)), r.len))
            else: connectTls("127.0.0.1", port, addr gClient, addr s, "test.example")
   expect(rc == 0, "connect: " & $rc)
   if not asEarly: expect(sendFrom(addr s, readable(bytesPtr(cast[pointer](r.toCString)), r.len)) == r.len, "send")
@@ -123,7 +123,7 @@ proc main() {.passive.} =
   var s5 = default(TlsStream)
   var h2 = "PRI * HTTP/2.0"
   let rc5 = connectTls("127.0.0.1", port(l), addr gClient, addr s5, "test.example",
-                       earlyData = cast[pointer](h2.toCString), earlyLen = h2.len)
+                       early = readable(bytesPtr(cast[pointer](h2.toCString)), h2.len))
   expect(rc5 == TlsEarlyNotSent and isReady(addr s5) and alpn(addr s5) == "http/1.1", "not sent again: " & $rc5)
   var later = "GET /"
   expect(sendFrom(addr s5, readable(bytesPtr(cast[pointer](later.toCString)), later.len)) == later.len, "the caller's own")
