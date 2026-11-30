@@ -118,9 +118,10 @@ elif defined(windows):
       issuancePolicy: UsageMatch(kind: UsageAnd, usage: EnhkeyUsage(count: 0, ids: nil)),
       urlRetrievalTimeoutMs: FetchTimeoutMs, checkRevocationFreshness: 0,
       revocationFreshnessSeconds: 0)
-    var ctx: nil pointer = nil
-    if CertGetCertificateChain(nil, leaf, nil, extra, addr para, 0'u32, nil, addr ctx) != 0 and
-       ctx != nil:
+    var built: nil pointer = nil
+    let made = CertGetCertificateChain(nil, leaf, nil, extra, addr para, 0'u32, nil, addr built) != 0
+    let ctx = built
+    if made and ctx != nil:
       var name = newSeq[uint16](host.len + 1)
       for i in 0 ..< host.len: name[i] = uint16(ord(host[i]))
       var ssl = SslPolicyPara(size: uint32(sizeof(SslPolicyPara)), authType: AuthServer,
