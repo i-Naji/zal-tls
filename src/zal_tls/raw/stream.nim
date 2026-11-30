@@ -227,6 +227,9 @@ proc queueCtl(s: TlsStreamPtr; p: Bytes; n: int): bool =
   result = true
 
 proc controlLength(s: TlsStreamPtr): int = lockedState(s, s.ctlLen)
+proc controlOwed(s: TlsStreamPtr): bool =
+  ## Something for `flushCtl`: queued records, or the half-close after them.
+  lockedState(s, s.ctlLen > 0 or s.shutdownAfter)
 
 proc flushCtl(s: TlsStreamPtr; deadline: Deadline; tok: nil CancelToken = nil): int {.passive.} =
   result = 0
@@ -644,7 +647,6 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
   let p = dataPtr(data)
   if not s.initialized: return ResourceClosed
   if failureCode(s) != 0: return failureCode(s)
-  if lockedState(s, writeClosed(s.conn)): return TlsClosed
   retain(tok)
   defer: release(tok)
   ioCheckpoint(min(n, MaxPlaintext))
@@ -652,35 +654,39 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
   if failureCode(s) != 0: return failureCode(s)
   if cancelled(tok) or stopping(): return ECancelled
   if expired(deadline): return IoTimedOut
-  if not takeWriter(addr s.writer, deadline, tok): return (if cancelled(tok): ECancelled else: IoTimedOut)
-  if lockedState(s, writeClosed(s.conn)):                            # shut down while we waited for the writer
-    giveWriter(s)
-    return TlsClosed
+  # A free writer is one compare and swap; only a busy one parks.
+  if not tryTakeWriter(addr s.writer) and not takeWriter(addr s.writer, deadline, tok):
+    return (if cancelled(tok): ECancelled else: IoTimedOut)
   if s.ktx:
+    if lockedState(s, writeClosed(s.conn)):
+      giveWriter(s)
+      return TlsClosed
     result = kernelSend(s, p, n, deadline, tok)
     giveWriter(s)
     if result < 0: discard fail(s, result)
     return
   let k = min(n, MaxPlaintext)
   while true:
-    result = owedRecords(s, deadline, tok)
-    if result != 0: break
+    # One lock in the usual case: the seal refuses while control records are
+    # owed, and a connection closed for writing seals nothing.
     let m = sealApplication(s, p, k)
     if m < 0:
-      # A reader queued control work before this transition. None can be
-      # sealed once the connection has failed or closed for writing.
+      # A reader queued control work, a reply or a key update is due. None
+      # can be sealed once the connection has failed or closed for writing.
       result = failureCode(s)
       if result != 0: break
       if lockedState(s, writeClosed(s.conn)):
         result = TlsClosed
         break
+      result = owedRecords(s, deadline, tok)
+      if result != 0: break
       continue
     if m == 0:
       result = TlsClosed
     else:
       result = writeRaw(s, ptrOf(s.outb), m, deadline, tok)
       if result == 0:
-        result = flushCtl(s, deadline, tok)
+        if controlOwed(s): result = flushCtl(s, deadline, tok)
         if result == 0: result = k
     break
   giveWriter(s)
