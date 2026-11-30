@@ -248,12 +248,12 @@ proc tlsSender(s: TlsStreamPtr; done: ptr bool) {.passive.} =
       asked = true
       var rec = default(array[64, byte])
       let n = keyUpdate(s.conn, true, ptrOf(rec), rec.len)
-      expect(n > 0 and writeAll(addr s.tcp, addr rec[0], n), "request a key update")
+      expect(n > 0 and writeAll(addr s.tcp, rec.toOpenArray(0, n - 1)), "request a key update")
     let n = min(buf.len, Total - sent)
     for i in 0 ..< n: buf[i] = pattern(sent + i)
     var off = 0
     while off < n:
-      let k = sendFrom(s, addr buf[off], n - off)
+      let k = sendFrom(s, buf.toOpenArray(off, n - 1))
       expect(k > 0, "tls send")
       off = off + k
     sent = sent + n
@@ -266,7 +266,7 @@ proc plainSender(s: TcpStreamPtr; done: ptr bool) {.passive.} =
   while sent < Total:
     let n = min(buf.len, Total - sent)
     for i in 0 ..< n: buf[i] = pattern(sent + i)
-    expect(writeAll(s, addr buf[0], n), "plain send")
+    expect(writeAll(s, buf.toOpenArray(0, n - 1)), "plain send")
     sent = sent + n
   shutdownWrite(s)
   atomicStore(done[], true, moRelease)
@@ -303,7 +303,7 @@ proc tlsRoundTrip(port: uint16; skip: int; label: string) {.passive.} =
   var buf = default(array[65536, byte])
   var got = 0
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n == 0: break
     if n < 0: echo label, ": recv ", n, " alert ", tlsAlert(n)
     expect(n > 0, label & ": recv")
@@ -322,7 +322,7 @@ proc plainRoundTrip(port: uint16; label: string) {.passive.} =
   var buf = default(array[65536, byte])
   var got = 0
   while true:
-    let n = recvInto(addr p, addr buf[0], buf.len, never)
+    let n = recvInto(addr p, buf, never)
     if n <= 0: break
     expect(matchesPattern(buf.toOpenArray(0, n - 1), got), label & ": data intact")
     got = got + n
@@ -345,14 +345,14 @@ proc manySmallEarly(port: uint16; records, size: int): int {.passive.} =
   var outb = newSeq[byte](65536)
   var r = default(StepResult)
   expect(step(c, bytesOf(inb), 0, bytesOf(outb), outb.len, r) == stSend, "hello")
-  expect(writeAll(addr raw, addr outb[0], r.outLen), "hello out")
+  expect(writeAll(addr raw, outb.toOpenArray(0, r.outLen - 1)), "hello out")
   expect(c.earlyWrite, "a ticket with 0-RTT")
   var sent = 0
   for k in 0 ..< records:
     var rec = newSeq[byte](5 + size + 17)
     for i in 0 ..< size: rec[5 + i] = pattern(sent + i)
     expect(sealEarly(c, bytesOf(rec), 0, size) == rec.len, "an early record")
-    expect(writeAll(addr raw, addr rec[0], rec.len), "early out")
+    expect(writeAll(addr raw, rec), "early out")
     sent = sent + size
   var ready = false
   var echoed = 0
@@ -366,10 +366,10 @@ proc manySmallEarly(port: uint16; records, size: int): int {.passive.} =
       moveMem(addr inb[0], addr inb[r.consumed], inLen - r.consumed)
       inLen = inLen - r.consumed
     case st
-    of stSend: expect(writeAll(addr raw, addr outb[0], r.outLen), "send")
+    of stSend: expect(writeAll(addr raw, outb.toOpenArray(0, r.outLen - 1)), "send")
     of stReady: ready = true
     of stNeedInput:
-      let n = recvInto(addr raw, addr inb[inLen], inb.len - inLen, afterMs(5000))
+      let n = recvInto(addr raw, inb.toOpenArray(inLen, inb.len - 1), afterMs(5000))
       if n <= 0: failed = true
       else: inLen = inLen + n
     of stAppData: discard
@@ -391,12 +391,12 @@ proc earlyRoundTrip(port: uint16; early, skip: int; label: string) {.passive.} =
   var sent = early
   var rest = 20000 - early
   for i in 0 ..< rest: buf[i] = pattern(sent + i)
-  expect(sendFrom(addr s, addr buf[0], rest) == min(rest, 16384), label & ": send")
+  expect(sendFrom(addr s, buf.toOpenArray(0, rest - 1)) == min(rest, 16384), label & ": send")
   sent = sent + min(rest, 16384)
   shutdownWrite(addr s)
   var got = 0
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0: break
     expect(matchesPattern(buf.toOpenArray(0, n - 1), skip + got), label & ": data intact")
     got = got + n
@@ -425,9 +425,9 @@ proc rawHandshake(raw: TcpStreamPtr; c: var TlsConn) {.passive.} =
       moveMem(addr inb[0], addr inb[r.consumed], inLen - r.consumed)
       inLen = inLen - r.consumed
     case st
-    of stSend: expect(writeAll(raw, addr outb[0], r.outLen), "send")
+    of stSend: expect(writeAll(raw, outb.toOpenArray(0, r.outLen - 1)), "send")
     of stNeedInput:
-      let n = recvInto(raw, addr inb[inLen], inb.len - inLen, afterMs(5000))
+      let n = recvInto(raw, inb.toOpenArray(inLen, inb.len - 1), afterMs(5000))
       expect(n > 0, "server flight")
       inLen = inLen + n
     of stReady: ready = true
@@ -465,7 +465,7 @@ proc main() {.passive.} =
     var buf = default(array[65536, byte])
     var got = 0
     while true:
-      let n = recvInto(addr s, addr buf[0], buf.len)
+      let n = recvInto(addr s, buf)
       if n == 0: break
       if n < 0: echo "recv ", n, " alert ", tlsAlert(n)
       expect(n > 0, "tls recv")
@@ -484,7 +484,7 @@ proc main() {.passive.} =
     spawnTask plainSender(addr p, addr plainDone)
     got = 0
     while true:
-      let n = recvInto(addr p, addr buf[0], buf.len, never)
+      let n = recvInto(addr p, buf, never)
       if n <= 0: break
       for i in 0 ..< n: expect(buf[i] == pattern(got + i), "plain data intact")
       got = got + n
@@ -530,7 +530,7 @@ proc main() {.passive.} =
   var q = connect(initSocketAddress(loopback4(), port(ol)))
   var qb = default(array[65536, byte])
   for i in 0 ..< qb.len: qb[i] = pattern(i)
-  discard writeAll(addr q, addr qb[0], qb.len)
+  discard writeAll(addr q, qb)
   waitEnds(endsR + 1)
   expect(endCount() > endsR, "the originator's connection ended")
   close(addr q)
@@ -560,9 +560,9 @@ proc main() {.passive.} =
       for i in 0 ..< r.outLen: pending.add outb[i]
     of stNeedInput:
       if pending.len > 0:
-        expect(writeAll(addr raw, addr pending[0], pending.len), "hello")
+        expect(writeAll(addr raw, pending), "hello")
         pending = @[]
-      let n = recvInto(addr raw, addr inb[inLen], inb.len - inLen, afterMs(5000))
+      let n = recvInto(addr raw, inb.toOpenArray(inLen, inb.len - 1), afterMs(5000))
       expect(n > 0, "server flight")
       inLen = inLen + n
     of stReady: ready = true
@@ -571,7 +571,7 @@ proc main() {.passive.} =
   for i in 0 ..< 5: msg[5 + i] = byte(ord("hello"[i]))
   let m = sealApp(c, bytesOf(msg), 0, 5)
   for i in 0 ..< m: pending.add msg[i]      # Finished (still pending) and data: one write
-  expect(writeAll(addr raw, addr pending[0], pending.len), "Finished and data together")
+  expect(writeAll(addr raw, pending), "Finished and data together")
   var echoed: seq[byte] = @[]
   while echoed.len < 5:
     let st = step(c, bytesOf(inb), inLen, bytesOf(outb), outb.len, r)
@@ -581,7 +581,7 @@ proc main() {.passive.} =
       moveMem(addr inb[0], addr inb[r.consumed], inLen - r.consumed)
       inLen = inLen - r.consumed
     if st == stNeedInput:
-      let n = recvInto(addr raw, addr inb[inLen], inb.len - inLen, afterMs(5000))
+      let n = recvInto(addr raw, inb.toOpenArray(inLen, inb.len - 1), afterMs(5000))
       expect(n > 0, "echo")
       inLen = inLen + n
     elif st == stFailed: expect(false, "failed: " & r.reason)
@@ -615,7 +615,7 @@ proc main() {.passive.} =
   parkUntil(afterMs(100))                        # the relay's switch to the kernel (on Linux)
   let beforeB = endCount()
   var hdr = [21'u8, 3, 3, 0, 2, 2, 40]
-  expect(writeAll(addr bad, addr hdr[0], hdr.len), "a bad record")
+  expect(writeAll(addr bad, hdr), "a bad record")
   var spinsB = 0
   while endCount() == beforeB and spinsB < 200:
     parkUntil(afterMs(10))
@@ -719,7 +719,7 @@ proc main() {.passive.} =
   # observe that rejection; neither may deliver application data.
   if p.isOpen:
     var one = default(array[16, byte])
-    expect(recvInto(addr p, addr one[0], one.len, afterMs(5000)) <= 0,
+    expect(recvInto(addr p, one, afterMs(5000)) <= 0,
            "a stale config ends the client connection without application data")
   close(addr p)
   drainRelays()

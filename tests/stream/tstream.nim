@@ -6,6 +6,7 @@
 ## configs.
 import std/[syncio, assertions]
 import zal_net/raw
+import zal_net/buffers
 import zal_tls/common
 import zal_tls/crypto/x509
 import zal_tls/config/config
@@ -34,11 +35,11 @@ proc echoTls(t: TcpStreamPtr): int {.passive.} =
     return 0
   var buf = default(array[20000, byte])
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0: break
     var off = 0
     while off < n:
-      let k = sendFrom(addr s, addr buf[off], n - off)
+      let k = sendFrom(addr s, buf.toOpenArray(off, n - 1))
       expect(k > 0, "server send")
       off = off + k
     gEchoed = gEchoed + n
@@ -54,12 +55,12 @@ proc sender(s: TlsStreamPtr) {.passive.} =
     for i in 0 ..< n: buf[i] = pattern(sent + i)
     var off = 0
     while off < n:
-      let k = sendFrom(s, addr buf[off], n - off)
+      let k = sendFrom(s, buf.toOpenArray(off, n - 1))
       expect(k > 0, "client send")
       off = off + k
     sent = sent + n
   shutdownWrite(s)
-  expect(sendFrom(s, addr buf[0], 10) == TlsClosed, "sending after shutdownWrite: EPIPE")
+  expect(sendFrom(s, buf.toOpenArray(0, 9)) == TlsClosed, "sending after shutdownWrite: EPIPE")
   setEvent(addr gSenderDone)
 
 var gSlowBytes = 0
@@ -75,7 +76,7 @@ proc slowReader(t: TcpStreamPtr): int {.passive.} =
   parkUntil(afterMs(300))
   var buf = default(array[16384, byte])
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0:
       gSlowEnd = n
       break
@@ -101,7 +102,7 @@ proc lateReader(t: TcpStreamPtr): int {.passive.} =
   expect(wait(addr gLateReadPermit, never) == wrReady, "late reader released")
   var buf = default(array[16384, byte])
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0:
       gLateEnd = n
       break
@@ -118,8 +119,8 @@ proc authEcho(t: TcpStreamPtr): int {.passive.} =
   if acceptTls(addr s, t, addr gAuthServer) == 0:
     gClientLeaf = peerLeafDer(addr s)
     var buf = default(array[256, byte])
-    let n = recvInto(addr s, addr buf[0], buf.len)
-    if n > 0: discard sendFrom(addr s, addr buf[0], n)
+    let n = recvInto(addr s, buf)
+    if n > 0: discard sendFrom(addr s, buf.toOpenArray(0, n - 1))
     shutdownWrite(addr s)
   close(addr s)
   result = 0
@@ -142,8 +143,8 @@ proc echEcho(t: TcpStreamPtr): int {.passive.} =
     gEchName = serverName(addr s)
     gEchAccepted = echAccepted(addr s)
     var buf = default(array[256, byte])
-    let n = recvInto(addr s, addr buf[0], buf.len)
-    if n > 0: discard sendFrom(addr s, addr buf[0], n)
+    let n = recvInto(addr s, buf)
+    if n > 0: discard sendFrom(addr s, buf.toOpenArray(0, n - 1))
     shutdownWrite(addr s)
   close(addr s)
   result = 0
@@ -152,7 +153,7 @@ proc echAlertPeer(t: TcpStreamPtr): int {.passive.} =
   ## Answers a ClientHello with a plaintext ech_required alert (never a
   ## server's to send).
   var buf = default(array[4096, byte])
-  discard recvInto(t, addr buf[0], buf.len, afterMs(2000))
+  discard recvInto(t, buf, afterMs(2000))
   var al = [21'u8, 3, 3, 0, 2, 2, 121]
   discard writeAll(t, al.toOpenArray(0, al.len - 1))
   close(t)
@@ -170,7 +171,7 @@ proc main() {.passive.} =
   var buf = default(array[65536, byte])
   var got = 0
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n == 0: break
     expect(n > 0, "recv")
     for i in 0 ..< n: expect(buf[i] == pattern(got + i), "data intact")
@@ -196,11 +197,11 @@ proc main() {.passive.} =
   var big = default(array[16384, byte])
   var total = 0
   while total < 3 * Total:
-    expect(sendFrom(addr q, addr big[0], big.len) == big.len, "fill")
+    expect(sendFrom(addr q, big) == big.len, "fill")
     total = total + big.len
   shutdownWrite(addr q)                           # the socket is full now: close_notify must wait
   var tail = default(array[64, byte])
-  expect(recvInto(addr q, addr tail[0], tail.len) == 0, "the server closes after reading everything")
+  expect(recvInto(addr q, tail) == 0, "the server closes after reading everything")
   close(addr q)
   expect(gSlowEnd == 0 and gSlowBytes == total, "clean end after " & $gSlowBytes & " bytes, got " & $gSlowEnd)
   discard close(l2)
@@ -213,7 +214,7 @@ proc main() {.passive.} =
   expect(connectTls("127.0.0.1", port(l4), addr gClient, addr z, "test.example") == 0, "connect")
   var sentZ = 0
   while true:
-    let k = sendFrom(addr z, addr big[0], big.len, afterMs(150))
+    let k = sendFrom(addr z, big, afterMs(150))
     if k < 0:
       expect(k == IoTimedOut, "a send times out, got " & $k)
       break
@@ -236,13 +237,13 @@ proc main() {.passive.} =
   var m = default(TlsStream)
   expect(connectTls("127.0.0.1", port(l5), addr withCert, addr m, "test.example") == 0, "mTLS connect")
   var hi = "hello"
-  expect(sendFrom(addr m, cast[pointer](hi.toCString), hi.len) == hi.len, "send")
+  expect(sendFrom(addr m, readable(bytesPtr(cast[pointer](hi.toCString)), hi.len)) == hi.len, "send")
   var mb = default(array[64, byte])
-  expect(recvInto(addr m, addr mb[0], mb.len) == hi.len and gClientLeaf == ckc.chain[0], "echo; the server saw our certificate")
+  expect(recvInto(addr m, mb) == hi.len and gClientLeaf == ckc.chain[0], "echo; the server saw our certificate")
   close(addr m)
   var n2 = default(TlsStream)
   expect(connectTls("127.0.0.1", port(l5), addr gClient, addr n2, "test.example") == 0, "done on the client's side")
-  let r2 = recvInto(addr n2, addr mb[0], mb.len)
+  let r2 = recvInto(addr n2, mb)
   expect(tlsAlert(r2) == alCertificateRequired, "certificate_required: " & $r2)
   close(addr n2)
   release(ckc)
@@ -261,8 +262,8 @@ proc main() {.passive.} =
   var e = default(TlsStream)
   expect(connectTls("127.0.0.1", port(l6), addr withEch, addr e, "test.example") == 0 and echAccepted(addr e),
          "ECH connect")
-  expect(sendFrom(addr e, cast[pointer](hi.toCString), hi.len) == hi.len, "send")
-  expect(recvInto(addr e, addr mb[0], mb.len) == hi.len and gEchName == "test.example" and gEchAccepted,
+  expect(sendFrom(addr e, readable(bytesPtr(cast[pointer](hi.toCString)), hi.len)) == hi.len, "send")
+  expect(recvInto(addr e, mb) == hi.len and gEchName == "test.example" and gEchAccepted,
          "echo; the server saw the inner name")
   close(addr e)
   var stale = gClient

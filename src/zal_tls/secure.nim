@@ -78,15 +78,15 @@ proc releaseLayer(ctx: pointer) {.nimcall.} =
     if below != nil: s.innerRelease(below)
     dealloc(s)
 
-proc layerRecv(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc layerRecv(ctx: pointer; buf: var openArray[byte]; until: Deadline;
                tok: nil CancelToken): int {.nimcall, passive.} =
   let s = cast[SecuredPtr](ctx)
-  result = recvInto(addr s.stream, buf, count, until, tok)
+  result = recvInto(addr s.stream, buf, until, tok)
 
-proc layerSend(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc layerSend(ctx: pointer; data: openArray[byte]; until: Deadline;
                tok: nil CancelToken): int {.nimcall, passive.} =
   let s = cast[SecuredPtr](ctx)
-  result = sendFrom(addr s.stream, buf, count, until, tok)
+  result = sendFrom(addr s.stream, data, until, tok)
 
 proc layerShutdownWrite(ctx: pointer) {.nimcall.} =
   let s = cast[SecuredPtr](ctx)

@@ -8,8 +8,8 @@
 ## ```nim
 ## var s = default(TlsStream)
 ## if connectTls("example.com", 443, addr cfg, addr s) == 0:
-##   discard sendFrom(addr s, addr req[0], req.len)
-##   let n = recvInto(addr s, addr buf[0], buf.len)
+##   discard sendFrom(addr s, req)
+##   let n = recvInto(addr s, buf)
 ##   close(addr s)
 ## ```
 ##
@@ -171,7 +171,9 @@ proc isOpen*(s: TlsStream): bool =
 template readTransport(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
                        tok: nil CancelToken = nil): int =
   block:
-    if s.customTransport: recvInto(s.transport, p, n, deadline, tok)
+    if s.customTransport:
+      var target = bytesPtr(p)
+      recvInto(s.transport, writable(target, n), deadline, tok)
     else:
       var transferred = 0
       fdRecvInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, tok)
@@ -180,7 +182,7 @@ template readTransport(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
 template writeTransport(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
                         tok: nil CancelToken = nil): int =
   block:
-    if s.customTransport: sendFrom(s.transport, p, n, deadline, tok)
+    if s.customTransport: sendFrom(s.transport, readable(bytesPtr(p), n), deadline, tok)
     else:
       var transferred = 0
       fdSendInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, tok)
@@ -332,7 +334,7 @@ proc sealApplication(s: TlsStreamPtr; p: pointer; size: int): int =
   copyMem(addr s.outb[RecordHeaderLen], p, size)
   result = sealApp(s.conn, ptrOf(s.outb), 0, size)
 
-proc sendFrom*(s: TlsStreamPtr; p: pointer; n: int; deadline = never;
+proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
                tok: nil CancelToken = nil): int {.passive.}
 
 proc clientHandshake(s: TlsStreamPtr; deadline: Deadline; handshakeMs: int;
@@ -348,7 +350,7 @@ proc clientHandshake(s: TlsStreamPtr; deadline: Deadline; handshakeMs: int;
   var off = if s.conn.earlyAccepted: sent else: 0  # refused 0-RTT is sent again
   let src = cast[Bytes](ed)
   while off < earlyLen:
-    let k = sendFrom(s, addr src[off], earlyLen - off, deadline, tok)
+    let k = sendFrom(s, readable(offset(src, off), earlyLen - off), deadline, tok)
     if k <= 0: return (if k < 0: k else: fail(s, TlsFailed - alInternalError))
     off = off + k
 
@@ -503,12 +505,13 @@ proc recordRest(s: TlsStreamPtr): int =
   let n = RecordHeaderLen + ((int(s.inb[s.inHead + 3]) shl 8) or int(s.inb[s.inHead + 4]))
   result = max(0, n - s.inLen)
 
-proc recvInto*(s: TlsStreamPtr; p: pointer; n: int; deadline = never;
+proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
                tok: nil CancelToken = nil): int {.passive.} =
-  ## Up to n bytes of application data: > 0 bytes, 0 at close_notify, or a
-  ## failure (TlsTruncated when TCP ended without close_notify).
-  if n < 0: return InvalidInput
+  ## Up to `buf.len` bytes of application data: > 0 bytes, 0 at close_notify,
+  ## or a failure (TlsTruncated when TCP ended without close_notify).
+  let n = buf.len
   if n == 0: return 0
+  let p = dataPtr(buf)
   if not s.initialized: return ResourceClosed
   retain(tok)
   defer: release(tok)
@@ -628,12 +631,13 @@ proc kernelSend(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
   result = writeRaw(s, cast[Bytes](p), n, deadline, tok)
   if result == 0: result = n
 
-proc sendFrom*(s: TlsStreamPtr; p: pointer; n: int; deadline = never;
+proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
                tok: nil CancelToken = nil): int {.passive.} =
-  ## Up to 16384 bytes of p as one record (with kTLS: all n bytes): the
+  ## Up to 16384 bytes of `data` as one record (with kTLS: all of it): the
   ## count taken, TlsClosed after `shutdownWrite`, or a failure.
-  if n < 0: return InvalidInput
+  let n = data.len
   if n == 0: return 0
+  let p = dataPtr(data)
   if not s.initialized: return ResourceClosed
   if failureCode(s) != 0: return failureCode(s)
   if lockedState(s, writeClosed(s.conn)): return TlsClosed
@@ -795,14 +799,6 @@ proc useKtls*(s: TlsStreamPtr; rx = true): int =
   s.rxWanted = rx
 
 # Read-only connection metadata; no handshake or traffic-key mutation escapes.
-template recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline: Deadline = never;
-                   tok: nil CancelToken = nil): int =
-  recvInto(s, dataPtr(buf), buf.len, deadline, tok)
-
-template sendFrom*(s: TlsStreamPtr; buf: openArray[byte]; deadline: Deadline = never;
-                   tok: nil CancelToken = nil): int =
-  sendFrom(s, dataPtr(buf), buf.len, deadline, tok)
-
 proc isReady*(s: TlsStreamPtr): bool = s.initialized and lockedState(s, isReady(s.conn))
 proc suite*(s: TlsStreamPtr): Suite = lockedState(s, suite(s.conn))
 proc alpn*(s: TlsStreamPtr): string = lockedState(s, alpn(s.conn))

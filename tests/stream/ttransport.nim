@@ -20,19 +20,19 @@ type SocketOwner = object
   blocked: Event
   flushEntered: Event
 
-proc readPart(ctx: pointer; buf: pointer; count: int; until: Deadline;
-              tok: nil CancelToken): int {.passive.} =
+proc readPart(ctx: pointer; buf: var openArray[byte]; until: Deadline;
+              tok: nil CancelToken): int {.nimcall, passive.} =
   let owner = cast[ptr SocketOwner](ctx)
-  result = recvInto(addr owner.tcp, buf, min(count, 7), until, tok)
-proc writePart(ctx: pointer; buf: pointer; count: int; until: Deadline;
-               tok: nil CancelToken): int {.passive.} =
+  result = recvInto(addr owner.tcp, buf.toOpenArray(0, min(buf.len, 7) - 1), until, tok)
+proc writePart(ctx: pointer; data: openArray[byte]; until: Deadline;
+               tok: nil CancelToken): int {.nimcall, passive.} =
   let owner = cast[ptr SocketOwner](ctx)
   if owner.stopWriting and owner.writeBudget == 0:
     setEvent(addr owner.flushEntered)
     if wait(addr owner.blocked, until, tok) != wrReady:
       return (if cancelled(tok): ECancelled else: IoTimedOut)
   let limit = if owner.stopWriting: min(11, owner.writeBudget) else: 11
-  result = sendFrom(addr owner.tcp, buf, min(count, limit), until, tok)
+  result = sendFrom(addr owner.tcp, data.toOpenArray(0, min(data.len, limit) - 1), until, tok)
   if owner.stopWriting and result > 0: owner.writeBudget = owner.writeBudget - result
 proc endWrite(ctx: pointer) =
   let owner = cast[ptr SocketOwner](ctx)
@@ -100,10 +100,10 @@ proc echoBorrowed(tcp: TcpStreamPtr): int {.passive.} =
   var tls = default(TlsStream)
   expect(unsafeWrapServer(addr tls, unsafeBorrowStream(addr owner, addr ops), addr server) == 0, "server wrap")
   var buf = default(array[32, byte])
-  let n = recvInto(addr tls, addr buf[0], buf.len)
+  let n = recvInto(addr tls, buf)
   expect(n == 4, "payload")
   parkUntil(afterMs(80))  # client first cancels its pending read, then resumes it
-  expect(sendFrom(addr tls, addr buf[0], n) == n, "echo")
+  expect(sendFrom(addr tls, buf.toOpenArray(0, n - 1)) == n, "echo")
   expect(recvInto(addr tls, buf, afterMs(2000)) == TlsTruncated,
          "cancelled partial record is closed rather than reused")
   close(addr tls)
@@ -199,7 +199,7 @@ proc main() {.passive.} =
   expect(sendFrom(addr tls, payload, tok = stopped) == ECancelled and isReady(addr tls),
          "cancellation before sealing leaves TLS usable")
   release(stopped)
-  expect(sendFrom(addr tls, addr payload[0], 4) == 4, "send")
+  expect(sendFrom(addr tls, payload) == 4, "send")
   var received = default(array[4, byte])
   let readToken = newCancelToken()
   var readDone = default(Event)
@@ -209,7 +209,7 @@ proc main() {.passive.} =
          "cancelled application read retains the TLS state")
   expect(wait(addr readDone, afterMs(2000)) == wrReady, "read canceller finished")
   release(readToken)
-  expect(recvInto(addr tls, addr received[0], 4) == 4 and received == payload, "receive")
+  expect(recvInto(addr tls, received) == 4 and received == payload, "receive")
   owner.state.stopWriting = true
   owner.state.writeBudget = 1
   let writeToken = newCancelToken()

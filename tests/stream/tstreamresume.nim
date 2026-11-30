@@ -5,6 +5,7 @@
 ## a server that refuses 0-RTT reads the same bytes after the handshake.
 import std/[syncio, assertions]
 import zal_net/raw
+import zal_net/buffers
 import zal_tls/common
 import zal_tls/crypto/x509
 import zal_tls/config/config
@@ -39,7 +40,7 @@ proc echo1(t: TcpStreamPtr): int {.passive.} =
   var buf = default(array[256, byte])
   when defined(nimNativeAlloc):
     let occupiedBefore = getOccupiedMem()
-  let n = recvInto(addr s, addr buf[0], buf.len)
+  let n = recvInto(addr s, buf)
   when defined(nimNativeAlloc):
     let occupiedAfter = getOccupiedMem()
     if runtimeWorkers() == 1 and earlyCount > 0 and earlyCount <= buf.len:
@@ -47,11 +48,11 @@ proc echo1(t: TcpStreamPtr): int {.passive.} =
   expect(earlyBytes(addr s) == earlyCount, "early byte count survives consumption")
   gSrvFirst = ""
   for i in 0 ..< max(n, 0): gSrvFirst.add char(buf[i])
-  if n > 0: discard sendFrom(addr s, addr buf[0], n)
+  if n > 0: discard sendFrom(addr s, buf.toOpenArray(0, n - 1))
   shutdownWrite(addr s)
   # Drain the rest of the request after our sending half-close. Closing TCP
   # with unread application bytes can reset it and discard the echo on Windows.
-  while recvInto(addr s, addr buf[0], buf.len) > 0:
+  while recvInto(addr s, buf) > 0:
     expect(earlyBytes(addr s) == earlyCount, "early byte count survives partial reads")
   expect(earlyBytes(addr s) == earlyCount, "early byte count survives draining")
   close(addr s)
@@ -70,11 +71,11 @@ proc request(port: uint16; req: string; asEarly: bool): string {.passive.} =
                                   earlyData = cast[pointer](r.toCString), earlyLen = r.len)
            else: connectTls("127.0.0.1", port, addr gClient, addr s, "test.example")
   expect(rc == 0, "connect: " & $rc)
-  if not asEarly: expect(sendFrom(addr s, cast[pointer](r.toCString), r.len) == r.len, "send")
+  if not asEarly: expect(sendFrom(addr s, readable(bytesPtr(cast[pointer](r.toCString)), r.len)) == r.len, "send")
   var buf = default(array[256, byte])
   result = ""
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0: break
     for i in 0 ..< n: result.add char(buf[i])
   gLastResumed = resumed(addr s)
@@ -125,9 +126,9 @@ proc main() {.passive.} =
                        earlyData = cast[pointer](h2.toCString), earlyLen = h2.len)
   expect(rc5 == TlsEarlyNotSent and isReady(addr s5) and alpn(addr s5) == "http/1.1", "not sent again: " & $rc5)
   var later = "GET /"
-  expect(sendFrom(addr s5, cast[pointer](later.toCString), later.len) == later.len, "the caller's own")
+  expect(sendFrom(addr s5, readable(bytesPtr(cast[pointer](later.toCString)), later.len)) == later.len, "the caller's own")
   var buf5 = default(array[64, byte])
-  let n5 = recvInto(addr s5, addr buf5[0], buf5.len)
+  let n5 = recvInto(addr s5, buf5)
   expect(n5 == later.len and gSrvFirst == "GET /", "the server never saw the h2 bytes")
   close(addr s5)
   gClient.alpn = @[]

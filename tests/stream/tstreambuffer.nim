@@ -16,22 +16,23 @@ type Peer = object
   offset: int
   readLimit, budget: int
 
-proc readPeer(ctx: pointer; p: pointer; n: int; deadline: Deadline;
-              tok: nil CancelToken): int {.passive.} =
+proc readPeer(ctx: pointer; buf: var openArray[byte]; deadline: Deadline;
+              tok: nil CancelToken): int {.nimcall, passive.} =
   let peer = cast[ptr Peer](ctx)
   if peer.budget == 0: return IoTimedOut
-  result = min(min(n, peer.readLimit), peer.outgoing.len - peer.offset)
+  result = min(min(buf.len, peer.readLimit), peer.outgoing.len - peer.offset)
   if peer.budget > 0: result = min(result, peer.budget)
   if result > 0:
-    copyMem(p, addr peer.outgoing[peer.offset], result)
+    copyMem(addr buf[0], addr peer.outgoing[peer.offset], result)
     peer.offset += result
     if peer.budget > 0: peer.budget -= result
 
-proc writePeer(ctx: pointer; p: pointer; n: int; deadline: Deadline;
-               tok: nil CancelToken): int {.passive.} =
+proc writePeer(ctx: pointer; data: openArray[byte]; deadline: Deadline;
+               tok: nil CancelToken): int {.nimcall, passive.} =
   let peer = cast[ptr Peer](ctx)
+  let n = data.len
   assert peer.server.inLen + n <= peer.server.inb.len
-  copyMem(addr peer.server.inb[peer.server.inLen], p, n)
+  if n > 0: copyMem(addr peer.server.inb[peer.server.inLen], unsafeAddr data[0], n)
   peer.server.inLen += n
   while turn(peer.server, peer.outgoing): discard
   assert peer.server.failed < 0
@@ -75,7 +76,7 @@ proc receive(recordSize, readSize, fragment: int; timeout: bool; total: int) {.p
   var timedOut = false
   let started = monoNow()
   while true:
-    let count = recvInto(addr stream, addr buffer[0], buffer.len)
+    let count = recvInto(addr stream, buffer)
     if count == IoTimedOut:
       assert timeout and not timedOut
       assert received == recordSize

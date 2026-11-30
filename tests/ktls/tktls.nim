@@ -64,11 +64,11 @@ proc echoKtls(t: TcpStreamPtr): int {.passive.} =
   if gKtlsServer: gServerRc = useKtls(addr s)
   var buf = default(array[20000, byte])
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0: break
     var off = 0
     while off < n:
-      let k = sendFrom(addr s, addr buf[off], n - off)
+      let k = sendFrom(addr s, buf.toOpenArray(off, n - 1))
       if k <= 0: break
       off = off + k
   shutdownWrite(addr s)
@@ -83,7 +83,7 @@ proc sender(s: TlsStreamPtr; requestUpdate: bool) {.passive.} =
     for i in 0 ..< buf.len: buf[i] = pattern(sent + i)
     var off = 0
     while off < buf.len:
-      let k = sendFrom(s, addr buf[off], buf.len - off)
+      let k = sendFrom(s, buf.toOpenArray(off, buf.len - 1))
       expect(k > 0, "send")
       off = off + k
     sent = sent + buf.len
@@ -92,7 +92,7 @@ proc sender(s: TlsStreamPtr; requestUpdate: bool) {.passive.} =
       asked = true
       var rec = default(array[64, byte])
       let n = keyUpdate(s.conn, true, ptrOf(rec), rec.len)
-      expect(n > 0 and writeAll(addr s.tcp, addr rec[0], n), "request a key update")
+      expect(n > 0 and writeAll(addr s.tcp, rec.toOpenArray(0, n - 1)), "request a key update")
   shutdownWrite(s)
 
 proc streamCase(l: TcpListener; clientKtls, serverKtls, request: bool; every: uint64; label: string) {.passive.} =
@@ -107,7 +107,7 @@ proc streamCase(l: TcpListener; clientKtls, serverKtls, request: bool; every: ui
   var buf = default(array[65536, byte])
   var got = 0
   while true:
-    let n = recvInto(addr c, addr buf[0], buf.len)
+    let n = recvInto(addr c, buf)
     if n == 0: break
     if n < 0: echo label, ": recv ", n, " alert ", tlsAlert(n)
     expect(n > 0, "recv")
@@ -138,11 +138,11 @@ proc burster(t: TcpStreamPtr): int {.passive.} =
     var sent = 0
     while sent < Burst:
       for i in 0 ..< buf.len: buf[i] = pattern(round * Burst + sent + i)
-      expect(sendFrom(addr s, addr buf[0], buf.len) == buf.len, "burst send")
+      expect(sendFrom(addr s, buf) == buf.len, "burst send")
       sent = sent + buf.len
-    if round == 0: expect(recvInto(addr s, addr buf[0], 1) == 1, "the client's go")
+    if round == 0: expect(recvInto(addr s, buf.toOpenArray(0, 0)) == 1, "the client's go")
   shutdownWrite(addr s)
-  discard recvInto(addr s, addr buf[0], buf.len)
+  discard recvInto(addr s, buf)
   close(addr s)
   result = 0
 
@@ -156,7 +156,7 @@ proc lateReader(t: TcpStreamPtr): int {.passive.} =
   parkUntil(afterMs(500))
   var buf = default(array[16384, byte])
   while true:
-    let n = recvInto(addr s, addr buf[0], buf.len)
+    let n = recvInto(addr s, buf)
     if n <= 0:
       gLateEnd = n
       break
@@ -177,9 +177,9 @@ proc corrupter(t: TcpStreamPtr): int {.passive.} =
   bad[2] = 3
   bad[4] = 35
   for i in 5 ..< 40: bad[i] = byte(i)
-  expect(writeAll(addr s.tcp, addr bad[0], bad.len), "corrupt record out")
+  expect(writeAll(addr s.tcp, bad), "corrupt record out")
   var buf = default(array[256, byte])
-  gCorruptRead = recvInto(addr s, addr buf[0], buf.len)
+  gCorruptRead = recvInto(addr s, buf)
   close(addr s)
   result = 0
 
@@ -198,10 +198,10 @@ proc reviewCases() {.passive.} =
   expect(ktlsAttach(nativeHandle(u.tcp)) == 0, "attach only")
   var buf = default(array[65536, byte])
   for i in 0 ..< 60000: buf[i] = pattern(i)
-  expect(sendFrom(addr u, addr buf[0], 16384) == 16384, "user-space send over the ULP")
+  expect(sendFrom(addr u, buf.toOpenArray(0, 16383)) == 16384, "user-space send over the ULP")
   var got = 0
   while got < 16384:
-    let n = recvInto(addr u, addr buf[40000 + got], 16384 - got)
+    let n = recvInto(addr u, buf.toOpenArray(40000 + got, 40000 + 16383))
     expect(n > 0, "user-space read over the ULP")
     got = got + n
   for i in 0 ..< 16384: expect(buf[40000 + i] == pattern(i), "echo over the ULP")
@@ -215,23 +215,23 @@ proc reviewCases() {.passive.} =
   expect(connectTls("127.0.0.1", port(l3), addr gClient, addr b, "test.example") == 0, "connect")
   got = 0
   var all = newSeq[byte](2 * Burst)
-  var n = recvInto(addr b, addr all[0], 100)
+  var n = recvInto(addr b, all.toOpenArray(0, 99))
   expect(n == 100, "a first read")
   got = n
   parkUntil(afterMs(100))                        # the other records arrive, some into inb
   expect(useKtls(addr b) == 0, "useKtls with records buffered")
   while got < Burst:
-    n = recvInto(addr b, addr all[got], Burst - got)
+    n = recvInto(addr b, all.toOpenArray(got, Burst - 1))
     expect(n > 0, "the buffered records")
     got = got + n
   var go = [1'u8]
-  expect(sendFrom(addr b, addr go[0], 1) == 1, "go")
+  expect(sendFrom(addr b, go) == 1, "go")
   while got < 2 * Burst:
-    n = recvInto(addr b, addr all[got], 2 * Burst - got)
+    n = recvInto(addr b, all.toOpenArray(got, 2 * Burst - 1))
     expect(n > 0, "records after the switch")
     got = got + n
   for i in 0 ..< 2 * Burst: expect(all[i] == pattern(i), "intact across the switch at " & $i)
-  expect(b.krx and recvInto(addr b, addr buf[0], 10) == 0, "the kernel reads; close_notify")
+  expect(b.krx and recvInto(addr b, buf.toOpenArray(0, 9)) == 0, "the kernel reads; close_notify")
   close(addr b)
   discard close(l3)
   echo "PASS kTLS: reading moves to the kernel after the records buffered in user space"
@@ -243,12 +243,12 @@ proc reviewCases() {.passive.} =
   expect(connectTls("127.0.0.1", port(l4), addr gClient, addr o, "test.example") == 0, "connect")
   expect(useKtls(addr o) == 0, "useKtls")
   for i in 0 ..< 10: buf[i] = byte(i + 1)
-  expect(sendFrom(addr o, addr buf[0], 10) == 10, "ten bytes")
+  expect(sendFrom(addr o, buf.toOpenArray(0, 9)) == 10, "ten bytes")
   shutdownWrite(addr o)
   var one = [0'u8]
   var count = 0
   while true:
-    let k = recvInto(addr o, addr one[0], 1)
+    let k = recvInto(addr o, one.toOpenArray(0, 0))
     if k <= 0:
       expect(k == 0 and count == 10, "one byte at a time, then a clean end: " & $k & " after " & $count)
       break
@@ -264,7 +264,7 @@ proc reviewCases() {.passive.} =
   expect(connectTls("127.0.0.1", port(l5), addr gClient, addr z, "test.example") == 0, "connect")
   expect(useKtls(addr z) == 0, "useKtls")
   while true:
-    let k = sendFrom(addr z, addr buf[0], 65536, afterMs(150))
+    let k = sendFrom(addr z, buf.toOpenArray(0, 65535), afterMs(150))
     if k < 0:
       expect(k == IoTimedOut, "a send times out: " & $k)
       break
@@ -279,7 +279,7 @@ proc reviewCases() {.passive.} =
   var k6 = default(TlsStream)
   expect(connectTls("127.0.0.1", port(l6), addr gClient, addr k6, "test.example") == 0, "connect")
   expect(useKtls(addr k6, rx = false) == 0, "useKtls, sending only")
-  let r6 = recvInto(addr k6, addr buf[0], buf.len)
+  let r6 = recvInto(addr k6, buf)
   expect(tlsAlert(r6) == alBadRecordMac, "the corrupt record fails: " & $r6)
   parkUntil(afterMs(300))
   expect(gCorruptRead < 0 and gCorruptRead != 1, "the peer reads our alert, not data: " & $gCorruptRead)
@@ -307,7 +307,7 @@ proc main() {.passive.} =
   var total = 0
   for round in 0 ..< 3:
     for i in 0 ..< 1000: buf[i] = byte((i + round) and 0xff)
-    expect(writeAll(addr c.tcp, addr buf[0], 1000), "client write")
+    expect(writeAll(addr c.tcp, buf.toOpenArray(0, 999)), "client write")
     var got = 0
     while got < 1000:
       var t = 0
@@ -332,7 +332,7 @@ proc main() {.passive.} =
   let snext = nextTrafficSecret(hashOf(suite(gSrv.conn)), gSrv.conn.rdSecret)
   expect(ktlsKeys(nativeHandle(gSrv.tcp), false, suite(gSrv.conn), snext, 0) == 0, "server rekeys")
   for i in 0 ..< 500: buf[i] = byte((i * 3) and 0xff)
-  expect(writeAll(addr c.tcp, addr buf[0], 500), "client write after rekey")
+  expect(writeAll(addr c.tcp, buf.toOpenArray(0, 499)), "client write after rekey")
   var got = 0
   while got < 500:
     let k = readRecord(nativeHandle(gSrv.tcp), addr buf[got], buf.len - got, t)

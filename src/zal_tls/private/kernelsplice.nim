@@ -208,7 +208,7 @@ when defined(linux):
       else:
         if not finish and not mustRead and readBoundary(source) and activateKernelRead(source): return
         mustRead = false
-        count = recvInto(source, addr buffer[0], buffer.len, deadline, tok)
+        count = recvInto(source, buffer, deadline, tok)
         if count == 0: return
       if count <= 0:
         result.error = if count < 0: count else: -1

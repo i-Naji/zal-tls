@@ -44,7 +44,7 @@ proc echoPeer(tcp: TcpStreamPtr): int {.passive.} =
     if count <= 0: break
     var offset = 0
     while offset < count:
-      let sent = sendFrom(addr tls, addr buffer[offset], count - offset, afterMs(10000))
+      let sent = sendFrom(addr tls, buffer.toOpenArray(offset, count - 1), afterMs(10000))
       assert sent > 0
       offset = offset + sent
   when defined(ntSpliceControlTest) and defined(linux):

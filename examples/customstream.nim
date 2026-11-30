@@ -18,16 +18,16 @@ type
     received, sent: int
   MeteredPtr = ptr Metered
 
-proc readMetered(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc readMetered(ctx: pointer; buf: var openArray[byte]; until: Deadline;
                  tok: nil CancelToken): int {.nimcall, passive.} =
   let m = cast[MeteredPtr](ctx)
-  result = recvInto(addr m.tcp, buf, count, until, tok)
+  result = recvInto(addr m.tcp, buf, until, tok)
   if result > 0: m.received += result
 
-proc writeMetered(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc writeMetered(ctx: pointer; data: openArray[byte]; until: Deadline;
                   tok: nil CancelToken): int {.nimcall, passive.} =
   let m = cast[MeteredPtr](ctx)
-  result = sendFrom(addr m.tcp, buf, count, until, tok)
+  result = sendFrom(addr m.tcp, data, until, tok)
   if result > 0: m.sent += result
 
 proc endWrite(ctx: pointer) {.nimcall.} =

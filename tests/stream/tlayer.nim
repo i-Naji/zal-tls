@@ -14,16 +14,16 @@ type
     received, sent, releases: int
   MeterPtr = ptr Meter
 
-proc meterRecv(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc meterRecv(ctx: pointer; buf: var openArray[byte]; until: Deadline;
                tok: nil CancelToken): int {.nimcall, passive.} =
   let m = cast[MeterPtr](ctx)
-  result = recvInto(addr m.tcp, buf, min(count, 7), until, tok)
+  result = recvInto(addr m.tcp, buf.toOpenArray(0, min(buf.len, 7) - 1), until, tok)
   if result > 0: m.received += result
 
-proc meterSend(ctx: pointer; buf: pointer; count: int; until: Deadline;
+proc meterSend(ctx: pointer; data: openArray[byte]; until: Deadline;
                tok: nil CancelToken): int {.nimcall, passive.} =
   let m = cast[MeterPtr](ctx)
-  result = sendFrom(addr m.tcp, buf, min(count, 11), until, tok)
+  result = sendFrom(addr m.tcp, data.toOpenArray(0, min(data.len, 11) - 1), until, tok)
   if result > 0: m.sent += result
 
 proc meterShutdown(ctx: pointer) {.nimcall.} =
