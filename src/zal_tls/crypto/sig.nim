@@ -94,6 +94,8 @@ proc publicKeyP256*(point: Bytes): nil PublicKey =
     EC_KEY_free(ec)
   EC_POINT_free(p)
 
+proc ERR_clear_error() {.importc, header: "<openssl/err.h>".}
+
 proc privateKeyPem*(pem: openArray[char]): nil PrivateKey =
   ## The first private key in a PEM text (PKCS#8, or a traditional EC or RSA key).
   result = nil
@@ -102,6 +104,7 @@ proc privateKeyPem*(pem: openArray[char]): nil PrivateKey =
   if b == nil: return
   result = PEM_read_bio_PrivateKey(b, nil, nil, nil)
   discard BIO_free(b)
+  if result == nil: ERR_clear_error()   # a failed parse leaves its errors on the thread's queue
 
 proc md(s: SigScheme): nil ptr EvpMd =
   ## The digest, or nil for Ed25519 (which hashes internally).
@@ -142,6 +145,7 @@ proc verify*(s: SigScheme; k: PublicKey; msg: Bytes; msgLen: int;
   if EVP_DigestVerifyInit(c, addr pctx, md(s), nil, k) == 1 and pss(s, pctx):
     result = EVP_DigestVerify(c, sig, csize_t(sigLen), msg, csize_t(msgLen)) == 1
   EVP_MD_CTX_free(c)
+  if not result: ERR_clear_error()
 
 proc sign*(s: SigScheme; k: PrivateKey; msg: Bytes; msgLen: int;
            sig: Bytes; sigCap: int; sigLen: var int): bool =
@@ -158,3 +162,4 @@ proc sign*(s: SigScheme; k: PrivateKey; msg: Bytes; msgLen: int;
     sigLen = int(n)
     result = true
   EVP_MD_CTX_free(c)
+  if not result: ERR_clear_error()

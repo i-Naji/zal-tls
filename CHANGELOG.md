@@ -37,6 +37,9 @@
 - `trySecure` sends its first request when TLS runs over another layer too (it was dropped there), and `unsafeWrapClient` takes `early`.
 - `TlsClosed` (a send after `shutdownWrite`) has its own code. It was -32, the same as a broken pipe from the socket, so that socket error did not mark the stream failed. It still raises as a write on a closed pipe.
 - A send that cannot be sealed for any reason other than `shutdownWrite` fails the stream instead of reporting `TlsClosed`.
+- A client reports the certificate stored with a ticket as the peer's only once the server has resumed the session, not from the moment it offers the ticket.
+- Empty 0-RTT records count against the limit of 32 empty records in a row.
+- A failed signature, verification or private-key parse no longer leaves entries on the thread's AWS-LC error queue.
 
 ### Moving from the old API
 
