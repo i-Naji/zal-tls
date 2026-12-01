@@ -12,7 +12,7 @@ import zal_tls
 proc main() {.passive.} =
   try:
     let config = newClientConfig(systemTrust())
-    var c = connect(config, "example.com", 443, dl = afterMs(5000))
+    var c = connect(config, "example.com", 443, deadline = afterMs(5000))
     c.renew afterMs(5000)
     c.write "GET / HTTP/1.0\r\nHost: example.com\r\n\r\n"
     echo c.readLine()

@@ -31,14 +31,14 @@ Generated output stays under ignored `build/` directories.
   certificate, a trust source without certificates, or an empty protocol
   name. A client needs a trust source and there is no default: `systemTrust()`,
   `pemTrust(pem)` or `storeTrust(roots)`.
-- `connect(config, host, port, serverName, dl, stop)` connects and runs the
-  handshake within `dl`. `connect(config, host, port, request, ...)` also
-  sends `request`, as 0-RTT when the configuration holds a ticket that
-  allows it.
-- `secure(c, config, serverName, dl)` runs the client handshake on a
-  connected `Conn`, `secure(c, serverConfig, dl)` the server handshake on an
-  accepted one. `trySecure` returns the failure as a code, for callers that
-  cannot raise.
+- `connect(config, host, port, serverName, deadline, stop)` connects and
+  runs the handshake within `deadline`. `connect(config, host, port,
+  request, ...)` also sends `request`, as 0-RTT when the configuration holds
+  a ticket that allows it.
+- `secure(c, config, serverName, deadline, early)` runs the client handshake
+  on a connected `Conn` and sends `early` with it, `secure(c, serverConfig,
+  deadline)` the server handshake on an accepted one. `trySecure` returns
+  the failure as a code, for callers that cannot raise.
 
 After the handshake the connection's own operations read and write
 plaintext: `read`, `readLine`, `fill`, `peek`, `consume`, `write`, `flush`,
@@ -79,7 +79,8 @@ send only idempotent requests that way.
 `zal_tls/raw` is the `TlsStream` the `Conn` layer is built on: `connectTls`
 and `acceptTls` over a socket, `takeClient` over a connected one,
 `unsafeWrapClient` and `unsafeWrapServer` over a `StreamView` that must
-outlive the stream. `zal_tls/record` and `zal_tls/handshake` are the
+outlive the stream. Each takes the stream first and `deadline` then `stop`
+after the configuration (and the server name, for a client). `zal_tls/record` and `zal_tls/handshake` are the
 protocol state machines without sockets, `zal_tls/raw/relay` the relay
 framer, `zal_tls/raw/ktls` and `zal_tls/raw/splice` the Linux kTLS paths.
 Configurations there are the raw `ClientConfig` and `ServerConfig` objects,

@@ -40,6 +40,11 @@
 - A client reports the certificate stored with a ticket as the peer's only once the server has resumed the session, not from the moment it offers the ticket.
 - Empty 0-RTT records count against the limit of 32 empty records in a row.
 - A failed signature, verification or private-key parse no longer leaves entries on the thread's AWS-LC error queue.
+- `deadline` and `stop` replace `dl` and `tok` everywhere, and `connectTls`, `acceptTls`, `takeClient`, `unsafeWrapClient` and `unsafeWrapServer` all take the stream first with `deadline` and `stop` next to each other (`connectTls` took the stream fourth).
+- The client `secure` takes `early` bytes, as `trySecure` does.
+- `describe` names the alert, as in "TLS alert 42 (bad_certificate)", and `alertName` in `wire/consts` gives an alert's RFC 8446 name.
+- `useKtls` answers a busy stream with `KtlsBusy` (-16) instead of a bare number.
+- `zal_tls/raw` exports `systemRoots`.
 
 ### Moving from the old API
 
