@@ -578,8 +578,8 @@ proc onClientCertificate(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfig
   hs.peerKey = publicKey(leaf)
   release(leaf)
   if hs.peerKey == nil: return alBadCertificate
-  hs.clientLeafPending.len = 0                   # the identity once its key is proven (CertificateVerify)
-  append(hs.clientLeafPending, bytesOf(certs[0]), certs[0].len)
+  hs.leafPending.len = 0                   # the identity once its key is proven (CertificateVerify)
+  append(hs.leafPending, bytesOf(certs[0]), certs[0].len)
   addTranscript(hs, msg, len)
   c.state = ssWaitClientCv
 
@@ -606,7 +606,7 @@ proc onClientCertificateVerify(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: Server
   if not verify(s, key, ptrOf(content), n, at(msg, sigAt), sigLen): return alDecryptError
   addTranscript(hs, msg, len)
   c.peerLeaf.len = 0
-  append(c.peerLeaf, base(hs.clientLeafPending), hs.clientLeafPending.len)
+  append(c.peerLeaf, base(hs.leafPending), hs.leafPending.len)
   c.state = ssWaitFinished
 
 proc onClientFinished(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr;

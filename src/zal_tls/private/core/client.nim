@@ -389,8 +389,8 @@ proc offerTicket(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ClientConfigPtr; nam
   let n = digestLen(hashOf(tk.suite))
   if usable:
     if tk.serverLeaf.len > 0:                    # the server's certificate, should it resume
-      c.peerLeaf.len = 0
-      append(c.peerLeaf, bytesOf(tk.serverLeaf), tk.serverLeaf.len)
+      hs.leafPending.len = 0
+      append(hs.leafPending, bytesOf(tk.serverLeaf), tk.serverLeaf.len)
     hs.psk = tk.psk
     hs.pskSuite = tk.suite
     hs.pskIssuedMs = tk.issuedMs
@@ -652,6 +652,9 @@ proc onServerHello(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ClientConfigPtr;
     return alInternalError
   hs.pskAccepted = resumed
   c.resumed = resumed
+  if resumed and hs.leafPending.len > 0:        # the ticket's certificate, now that the server took it
+    c.peerLeaf.len = 0
+    append(c.peerLeaf, base(hs.leafPending), hs.leafPending.len)
   c.keyChanged = true
   logSecret(c, hs, "CLIENT_HANDSHAKE_TRAFFIC_SECRET", hs.sched.cHs)
   logSecret(c, hs, "SERVER_HANDSHAKE_TRAFFIC_SECRET", hs.sched.sHs)

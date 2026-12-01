@@ -156,7 +156,7 @@ proc freeHandshake*(c: var TlsConn) =
   free(hs.outb)
   free(hs.cookie)
   free(hs.certReqCtx)
-  free(hs.clientLeafPending)
+  free(hs.leafPending)
   free(hs.chOuter)
   free(hs.echRetryPending)
   clear(hs.echCtx)

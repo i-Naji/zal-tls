@@ -47,7 +47,8 @@ type
     ccsSent*: bool
     peerKey*: nil PublicKey            ## client: the server's leaf key
     certRequested*: bool               ## the server asked for a client certificate (both sides)
-    clientLeafPending*: RawBuf         ## server: the client's certificate until its CertificateVerify
+    leafPending*: RawBuf               ## a peer certificate not yet earned: the client's until its
+                                       ## CertificateVerify, a ticket's until the server resumes
     certReqCtx*: RawBuf
     echOffered*, echRejected*, echHrrAccepted*: bool   ## client: ECH offered; refused; accepted at a retry
     echRetryPending*: RawBuf           ## client: a refusing server's retry configs, until its Finished

@@ -92,6 +92,7 @@ curCh = hex(t4("{client} send handshake record", "payload"))
 curPriv = hex(t4("{client} create an ephemeral x25519", "private key"))
 # The builder writes the RFC's hello with a wrong binder: ours replaces it.
 for i in curCh.len - 32 ..< curCh.len: curCh[i] = 0
+let ticketLeaf = tk.serverLeaf
 var c2 = default(TlsConn)
 expect(initClient(c2, addr cfg, "server"), "init 2")
 expect(step(c2, bytesOf(none), 0, bytesOf(outb), outb.len, r) == stSend, "hello 2")
@@ -100,6 +101,7 @@ expect(seenParams.pskAge == 0xfad6aac5'u32, "obfuscated age: 0 ms + age_add")
 expect(toHex(outb.toOpenArray(0, r.outLen - 1)) == nth(Resumed, "{client} send handshake record", "complete record", 0),
        "ClientHello record with the RFC's binder")
 expect(step(c2, bytesOf(none), 0, bytesOf(outb), outb.len, r) == stNeedInput, "waiting for the server")
+expect(peerLeafDer(c2).len == 0, "the ticket's certificate is nobody's until the server resumes")
 expect(not peekTicket("server", tk), "the ticket was used up")
 # 3. Early data, byte-exact.
 var early = hex(t4("{client} send application_data record", "payload"))
@@ -114,6 +116,7 @@ expect(sealEarly(c2, bytesOf(big), 0, 1100) == 0, "over max_early_data")
 var sh2 = hex(nth(Resumed, "{server} send handshake record", "complete record", 0))
 expect(step(c2, bytesOf(sh2), sh2.len, bytesOf(outb), outb.len, r) == stNeedInput and r.consumed == sh2.len, "SH 2")
 expect(c2.resumed, "resumed")
+expect(peerLeafDer(c2) == ticketLeaf, "resumed: the certificate the ticket came with")
 var fl2 = hex(nth(Resumed, "{server} send handshake record", "complete record", 1))
 let st = step(c2, bytesOf(fl2), fl2.len, bytesOf(outb), outb.len, r)
 if st != stSend: echo st, " ", r.alert, " ", r.reason
