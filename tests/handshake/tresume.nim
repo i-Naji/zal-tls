@@ -518,4 +518,39 @@ run(a, b, ab, ba, 1 shl 20)
 expect(b.failed == alMissingExtension, "a ticket that does not open, no signature_algorithms: " & $b.failed)
 done()
 echo "PASS signature_algorithms needed only without a resumed ticket"
+
+# 17. Empty 0-RTT records count against the limit of empty records in a
+#     row: 33 fail the connection; data between them starts the count again.
+proc emptyEarly(q: var seq[byte]; n: int) =
+  ## `n` empty records under the client's early keys (`sealEarly` takes none).
+  for k in 0 ..< n:
+    var rec = newSeq[byte](5 + 1 + 16)
+    expect(sealRecord(a.c.wr, bytesOf(rec), 0, 0, ctApplicationData, 0) == rec.len, "an empty early record")
+    for x in rec: q.add x
+start(addr cc, addr sc)
+run(a, b, ab, ba, 1 shl 20)                      # fresh tickets
+done()
+start(addr cc, addr sc)
+discard turn(a, ab)
+emptyEarly(ab, 33)
+run(a, b, ab, ba, 1 shl 20)
+expect(b.failed == alUnexpectedMessage and b.app.len == 0, "33 empty early records: " & $b.failed)
+done()
+start(addr cc, addr sc)
+run(a, b, ab, ba, 1 shl 20)
+done()
+start(addr cc, addr sc)
+discard turn(a, ab)
+emptyEarly(ab, 32)
+block:
+  var one = newSeq[byte](5 + 1 + 17)
+  one[5] = 9
+  expect(sealEarly(a.c, bytesOf(one), 0, 1) == one.len, "an early byte")
+  for x in one: ab.add x
+emptyEarly(ab, 32)
+run(a, b, ab, ba, 1 shl 20)
+expect(a.ready and b.ready and a.c.earlyAccepted and b.app == @[9'u8],
+       "32 empty early records, a byte, 32 more: " & $b.failed)
+done()
+echo "PASS empty 0-RTT records: 33 in a row refused, data starts the count again"
 release(ck)
