@@ -5,7 +5,7 @@
 ## between our client and server. Mutations: bit flips, byte sets,
 ## truncation, rewritten length fields, repeated and inserted chunks.
 ## Invariants: no crash; a failure is an alert; a success stays in bounds.
-## NN_FUZZ_SEED and NN_FUZZ_ITERS change the run.
+## ZAL_FUZZ_SEED and ZAL_FUZZ_ITERS change the run.
 import std/[syncio, assertions, envvars]
 import zal_tls/common
 import zal_tls/crypto/x509
@@ -90,8 +90,8 @@ proc isAlert(a: int): bool =
         alMissingExtension, alUnsupportedExtension, alUnrecognizedName, alNoApplicationProtocol,
         alInsufficientSecurity]
 
-gState = uint64(envInt("NN_FUZZ_SEED", 12345)) or 1
-let iters = envInt("NN_FUZZ_ITERS", 50000)
+gState = uint64(envInt("ZAL_FUZZ_SEED", 12345)) or 1
+let iters = envInt("ZAL_FUZZ_ITERS", 50000)
 
 # ---------------------------------------------------------------- decoders
 

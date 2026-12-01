@@ -85,7 +85,7 @@ proc request(port: uint16; req: string; asEarly: bool): string {.passive.} =
 
 proc main() {.passive.} =
   var l = listenTcp(0, "127.0.0.1")
-  expect(l.ok, "listen")
+  expect(l.isOpen, "listen")
   serve(l, echo1)
   # 1. A full handshake; its tickets arrive while the client reads.
   expect(request(port(l), "first", false) == "first", "echo 1")

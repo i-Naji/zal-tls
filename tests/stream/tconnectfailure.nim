@@ -22,7 +22,7 @@ proc main() {.passive.} =
   close(addr stream)
 
   var listener = listenTcp(0, "127.0.0.1")
-  assert listener.ok
+  assert listener.isOpen
   let port = listener.port
   closeNow(listener)
   const refusedCode = when defined(macosx): -61 else: -111

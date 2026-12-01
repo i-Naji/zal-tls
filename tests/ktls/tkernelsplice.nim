@@ -63,12 +63,12 @@ when defined(linux) and defined(ntSpliceSequenceFaultTest):
 
 proc main() {.passive.} =
   var tlsListener = listenTcp(0, "127.0.0.1")
-  assert tlsListener.ok
+  assert tlsListener.isOpen
   serve(tlsListener, receiver)
   var tls = default(TlsStream)
   assert connectTls("127.0.0.1", tlsListener.port, addr clientConfig, addr tls, "test.example") == 0
   var listener = listenTcp(0, "127.0.0.1")
-  assert listener.ok
+  assert listener.isOpen
   var producerTcp = connect("127.0.0.1", listener.port)
   var source = accept(listener)
   let notInstalled = copyToKernel(addr source, addr tls, afterMs(2000))

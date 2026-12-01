@@ -161,7 +161,7 @@ proc echAlertPeer(t: TcpStreamPtr): int {.passive.} =
 
 proc main() {.passive.} =
   var l = listenTcp(0, "127.0.0.1")
-  expect(l.ok, "listen")
+  expect(l.isOpen, "listen")
   serve(l, echoTls)
   var s = default(TlsStream)
   let rc = connectTls("127.0.0.1", port(l), addr gClient, addr s, "test.example")

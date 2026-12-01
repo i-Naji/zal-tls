@@ -438,15 +438,15 @@ proc rawHandshake(raw: TcpStreamPtr; c: var TlsConn) {.passive.} =
 proc main() {.passive.} =
   let base = liveConnections()
   var el = listenTcp(0, "127.0.0.1")
-  expect(el.ok, "echo listen")
+  expect(el.isOpen, "echo listen")
   serve(el, echoPlain)
   expect(parseHostPort("127.0.0.1:" & $port(el), gEcho), "echo endpoint")
   var tl = listenTcp(0, "127.0.0.1")
-  expect(tl.ok, "terminator listen")
+  expect(tl.isOpen, "terminator listen")
   spawnTask termLoop(nativeHandle(tl))
   expect(parseHostPort("127.0.0.1:" & $port(tl), gTerm), "terminator endpoint")
   var ol = listenTcp(0, "127.0.0.1")
-  expect(ol.ok, "originator listen")
+  expect(ol.isOpen, "originator listen")
   spawnTask origLoop(nativeHandle(ol))
 
   for mode in 0 ..< 4:
