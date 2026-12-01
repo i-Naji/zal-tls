@@ -35,6 +35,8 @@
 - `Aead`, `HpkeCtx` and `KxKey` wipe themselves at the end of their scope and cannot be copied; `clear` stays for memory from `alloc`.
 - A record write takes the state lock twice instead of seven times when no control record is owed, and a free writer gate without a parked call.
 - `trySecure` sends its first request when TLS runs over another layer too (it was dropped there), and `unsafeWrapClient` takes `early`.
+- `TlsClosed` (a send after `shutdownWrite`) has its own code. It was -32, the same as a broken pipe from the socket, so that socket error did not mark the stream failed. It still raises as a write on a closed pipe.
+- A send that cannot be sealed for any reason other than `shutdownWrite` fails the stream instead of reporting `TlsClosed`.
 
 ### Moving from the old API
 

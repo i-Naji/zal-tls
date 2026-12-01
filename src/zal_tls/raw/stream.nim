@@ -683,7 +683,8 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
       if result != 0: break
       continue
     if m == 0:
-      result = TlsClosed
+      # Closed for writing, or the record layer can seal no more.
+      result = if lockedState(s, writeClosed(s.conn)): TlsClosed else: TlsFailed - alInternalError
     else:
       result = writeRaw(s, ptrOf(s.outb), m, deadline, tok)
       if result == 0:

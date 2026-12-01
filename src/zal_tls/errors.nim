@@ -15,7 +15,9 @@ const
     ## Authenticated ECH rejection by the public-name server. Retry configs
     ## remain available through echRetryConfigs until close. A received
     ## ech_required alert instead returns TlsFailed - alEchRequired.
-  TlsClosed* = -32             ## EPIPE: send after shutdownWrite
+  TlsClosed* = TlsErrorBase - 5
+    ## A send after shutdownWrite. Its own code: a broken pipe from the
+    ## socket (-EPIPE) is a failure of the stream, this is not.
 
 proc tlsAlert*(code: int): int =
   if code <= TlsFailed and code > TlsFailed - 256:
@@ -32,10 +34,12 @@ proc describe*(code: int): string =
   of TlsTruncated: result = "TLS transport ended without close_notify"
   of TlsEarlyNotSent: result = "TLS early data was not sent"
   of TlsEchRejected: result = "TLS encrypted ClientHello rejected"
+  of TlsClosed: result = "TLS stream is closed for writing"
   else: result = neterrors.describe(code)
 
 proc errorKind*(code: int): ErrorCode =
-  if code <= TlsErrorBase and code >= TlsAlertBase - 255: ProtocolError
+  if code == TlsClosed: failure.errorKind(-32)   # as a write on a closed pipe
+  elif code <= TlsErrorBase and code >= TlsAlertBase - 255: ProtocolError
   else: failure.errorKind(code)
 
 proc checkTls*(code: int) {.raises.} =

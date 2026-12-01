@@ -49,8 +49,9 @@ plaintext: `read`, `readLine`, `fill`, `peek`, `consume`, `write`, `flush`,
 
 A failed handshake raises `ProtocolError` for a TLS failure, `TimeoutError`
 at the deadline or `AbortedOperation` when the token was cancelled, and
-leaves the connection closed. A read or write deadline that passes leaves
-the connection usable, as long as no record was cut in half. Cancelling
+leaves the connection closed. A read deadline that passes leaves
+the connection usable. A write that fails, a passed deadline included, ends it:
+the record was sealed and its sequence number is spent. Cancelling
 `cancelToken(c)`, or the `stop` token passed to `connect`, ends the
 connection's waits with `AbortedOperation` and shuts the socket down: the
 peer reads a cut stream, not close_notify.

@@ -131,6 +131,13 @@ proc silentPeer(t: TcpStreamPtr): int {.passive.} =
   close(addr s)
   result = 0
 
+proc gonePeer(t: TcpStreamPtr): int {.passive.} =
+  ## Shakes hands and leaves.
+  var s = default(TlsStream)
+  discard acceptTls(addr s, t, addr gServer)
+  close(addr s)
+  result = 0
+
 var gEchServer = default(ServerConfig)
 var gCkOther = default(CertifiedKey)
 var gEchName = ""
@@ -302,6 +309,23 @@ proc main() {.passive.} =
   close(addr mute)
   discard close(l3)
   echo "PASS a silent client: the server's handshake times out"
+  # A peer that is gone: the socket's error is the stream's failure, whatever
+  # its number, and every later send reports it again.
+  var l8 = listenTcp(0, "127.0.0.1")
+  serve(l8, gonePeer)
+  var g = default(TlsStream)
+  expect(connectTls("127.0.0.1", port(l8), addr gClient, addr g, "test.example") == 0, "connect to a peer that leaves")
+  var chunk = default(array[16384, byte])
+  var sendRc = 1
+  var sends = 0
+  while sendRc > 0 and sends < 4096:
+    sendRc = sendFrom(addr g, chunk, afterMs(5000))
+    inc sends
+  expect(sendRc < 0 and sendRc != TlsClosed, "a send to a closed socket fails as a socket error")
+  expect(sendFrom(addr g, chunk, afterMs(5000)) == sendRc, "the failure stays")
+  close(addr g)
+  discard close(l8)
+  echo "PASS a peer that left: the socket error ends the stream"
   quit 0
 
 var rootCerts: seq[Cert] = @[]
