@@ -667,7 +667,9 @@ proc onEncryptedExtensions(c: TlsConnPtr; hs: HandshakeStatePtr; msg: Bytes; len
   var sniAck = false
   var early = false
   var params = default(ByteView)
-  result = parseEncryptedExtensions(msg, len, alpn, sniAck, early, addr params)
+  var o = default(HelloView)
+  if not offered(hs, o): return alInternalError
+  result = parseEncryptedExtensions(msg, len, alpn, sniAck, early, addr params, addr o.extOrder)
   if result != 0: return
   let wire = c.wire
   if wire != nil and wire.quic:
@@ -676,8 +678,6 @@ proc onEncryptedExtensions(c: TlsConnPtr; hs: HandshakeStatePtr; msg: Bytes; len
     if alpn.len == 0: return alNoApplicationProtocol
     if not receiveParameters(wire, tp, params.len): return alIllegalParameter
   elif params.data != nil: return alUnsupportedExtension
-  var o = default(HelloView)
-  if not offered(hs, o): return alInternalError
   if alpn.len > 0:
     if o.alpn.len == 0: return alUnsupportedExtension
     var mine = false
@@ -755,8 +755,15 @@ proc sendClientCert(c: TlsConnPtr; hs: HandshakeStatePtr; ck: CertifiedKeyPtr): 
   result = if endMsg(hs, vw): 0 else: alInternalError
 
 proc onCertificate(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ClientConfigPtr; msg: Bytes; len: int): int =
+  ## Per-certificate extensions: status_request and
+  ## signed_certificate_timestamp, when our hello offered them (4.4.2).
+  var o = default(HelloView)
+  if not offered(hs, o): return alInternalError
+  var allowed: seq[int] = @[]
+  for t in o.extOrder:
+    if t == extStatusRequest or t == extSignedCertificateTimestamp: allowed.add t
   var certs: seq[seq[byte]] = @[]
-  result = parseCertificate(msg, len, certs)
+  result = parseCertificate(msg, len, certs, addr allowed)
   if result != 0: return
   if certs.len == 0: return alDecodeError
   if certs.len > MaxChain: return alBadCertificate

@@ -646,6 +646,92 @@ proc withRequest(recs: var seq[Rec]) {.nimcall.} =
 tamperFlight("a CertificateRequest with a context", alIllegalParameter, withRequest)
 echo "PASS a CertificateRequest context must be empty"
 
+# Extensions the client did not offer (4.2): in EncryptedExtensions and in
+# the server's certificate entries. One it offered but does not use passes
+# that check; the signature over the changed transcript fails next.
+proc u24At(p: seq[byte]; i: int): int = (int(p[i]) shl 16) or (int(p[i + 1]) shl 8) or int(p[i + 2])
+proc putU24(p: var seq[byte]; i, x: int) =
+  p[i] = byte(x shr 16)
+  p[i + 1] = byte((x shr 8) and 0xff)
+  p[i + 2] = byte(x and 0xff)
+
+proc insertAt(p: seq[byte]; at: int; ext: seq[byte]): seq[byte] =
+  result = @[]
+  for j in 0 ..< at: result.add p[j]
+  for x in ext: result.add x
+  for j in at ..< p.len: result.add p[j]
+
+proc eeWith(recs: var seq[Rec]; ext: seq[byte]) =
+  ## `ext` (type, length, data) first in EncryptedExtensions.
+  let i = lastEnc(recs)
+  var p = insertAt(recs[i].pay, 6, ext)
+  putU24(p, 1, u24At(p, 1) + ext.len)
+  let el = ((int(p[4]) shl 8) or int(p[5])) + ext.len
+  p[4] = byte(el shr 8)
+  p[5] = byte(el and 0xff)
+  recs[i].pay = p
+
+proc certWith(recs: var seq[Rec]; ext: seq[byte]) =
+  ## `ext` in the extensions of the server's first certificate entry.
+  let i = lastEnc(recs)
+  let p0 = recs[i].pay
+  let certAt = 4 + u24At(p0, 1)                   # after EncryptedExtensions
+  let derLen = u24At(p0, certAt + 4 + 1 + 3)
+  let extAt = certAt + 4 + 1 + 3 + 3 + derLen     # the entry's extensions length
+  var p = insertAt(p0, extAt + 2, ext)
+  let el = ((int(p[extAt]) shl 8) or int(p[extAt + 1])) + ext.len
+  p[extAt] = byte(el shr 8)
+  p[extAt + 1] = byte(el and 0xff)
+  putU24(p, certAt + 1, u24At(p, certAt + 1) + ext.len)
+  putU24(p, certAt + 4 + 1, u24At(p, certAt + 4 + 1) + ext.len)
+  recs[i].pay = p
+
+proc eeRecordSizeLimit(recs: var seq[Rec]) {.nimcall.} = eeWith(recs, @[0'u8, 28, 0, 2, 0x40, 0x01])
+proc eeGrease(recs: var seq[Rec]) {.nimcall.} = eeWith(recs, @[0x0a'u8, 0x0a, 0, 0])
+proc eeGroups(recs: var seq[Rec]) {.nimcall.} = eeWith(recs, @[0'u8, 10, 0, 4, 0, 2, 0, 0x1d])
+proc certOcsp(recs: var seq[Rec]) {.nimcall.} = certWith(recs, @[0'u8, 5, 0, 0])
+tamperFlight("EncryptedExtensions: record_size_limit not offered", alUnsupportedExtension, eeRecordSizeLimit)
+tamperFlight("EncryptedExtensions: an unknown type", alUnsupportedExtension, eeGrease)
+tamperFlight("EncryptedExtensions: supported_groups, offered", alDecryptError, eeGroups)
+tamperFlight("a certificate entry: status_request not offered", alUnsupportedExtension, certOcsp)
+
+# status_request offered (a builder adds it): the entry's passes.
+proc ocspBuilder(ctx: nil pointer; p: ptr HelloParams; w: var Writer): bool {.nimcall.} =
+  let cfgp = p.cfg
+  if cfgp == nil: return false
+  let start = w.pos
+  writeDefaultHello(w, cfgp, p)
+  if not w.ok: return false
+  var r = initReader(w.p, start + 4 + 2 + 32, w.pos - start - 38)
+  discard vec8(r)
+  discard vec16(r)
+  discard vec8(r)
+  let extLenAt = r.pos
+  for x in [0, 5, 0, 5, 1, 0, 0, 0, 0]: put8(w, x)   # status_request: OCSP, no responders
+  let extLen = ((int(w.p[extLenAt]) shl 8) or int(w.p[extLenAt + 1])) + 9
+  w.p[extLenAt] = byte(extLen shr 8)
+  w.p[extLenAt + 1] = byte(extLen and 0xff)
+  let mlen = w.pos - start - 4
+  w.p[start + 1] = byte(mlen shr 16)
+  w.p[start + 2] = byte((mlen shr 8) and 0xff)
+  w.p[start + 3] = byte(mlen and 0xff)
+  result = w.ok
+cc = clientConfig()
+cc.builder = HelloBuilder(build: ocspBuilder, ctx: nil)
+sc = serverConfig()
+start(addr cc, addr sc, "test.example")
+block:
+  var recs = openFlight(ba, sHsLog)
+  certOcsp(recs)
+  ba = sealFlight(recs, sHsLog)
+  var sink: seq[byte] = @[]
+  feed(a, ba, 1 shl 30)
+  ba = @[]
+  while turn(a, sink): discard
+  check(a, alDecryptError, "a certificate entry: status_request, offered")
+done()
+echo "PASS extensions not offered refused in EncryptedExtensions and certificate entries"
+
 release(ck)
 release(ckRsa)
 release(roots)

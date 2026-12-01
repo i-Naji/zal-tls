@@ -25,9 +25,11 @@ const
 
   # Extension types (4.2).
   extServerName* = 0
+  extStatusRequest* = 5
   extSupportedGroups* = 10
   extSignatureAlgorithms* = 13
   extAlpn* = 16
+  extSignedCertificateTimestamp* = 18
   extPreSharedKey* = 41
   extEarlyData* = 42
   extSupportedVersions* = 43

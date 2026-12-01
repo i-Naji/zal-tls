@@ -46,6 +46,7 @@
 - `useKtls` answers a busy stream with `KtlsBusy` (-16) instead of a bare number.
 - `zal_tls/raw` exports `systemRoots`.
 - A server resumes a ClientHello that offers a ticket but no signature_algorithms; without a ticket it accepts, that hello still fails with missing_extension.
+- A client refuses with unsupported_extension an EncryptedExtensions or server certificate entry that carries an extension its ClientHello did not offer.
 
 ### Moving from the old API
 

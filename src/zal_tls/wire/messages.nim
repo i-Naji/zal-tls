@@ -356,11 +356,18 @@ proc writeServerHello*(w: var Writer; random: Bytes;
 
 # ------------------------------------------------------ EncryptedExtensions
 
+proc listed(s: seq[int]; x: int): bool =
+  result = false
+  for y in s:
+    if y == x: return true
+
 proc parseEncryptedExtensions*(msg: Bytes; len: int;
                                alpn: var string; sniAck: var bool; early: var bool;
-                               params: nil ptr ByteView = nil): int =
+                               params: nil ptr ByteView = nil; offered: nil ptr seq[int] = nil): int =
   ## ALPN (exactly one protocol), a server_name acknowledgement, early_data
   ## accepted; other extensions are ignored, the ones not allowed here refused.
+  ## `offered`: the extension types of our ClientHello; any other is
+  ## refused (4.2). Nil: not checked.
   if params != nil: params[] = default(ByteView)
   alpn = ""
   sniAck = false
@@ -375,6 +382,7 @@ proc parseEncryptedExtensions*(msg: Bytes; len: int;
     var data = vec16(exts)
     if not exts.ok: return alDecodeError
     if testAndSet(seenExt, typ): return alIllegalParameter
+    if offered != nil and not listed(offered[], typ): return alUnsupportedExtension
     case typ
     of extQuicTransportParameters:
       if params != nil: params[] = ByteView(data: at(msg, data.pos), len: data.left)
@@ -454,8 +462,11 @@ proc writeEncryptedExtensions*(w: var Writer; alpn: string; sniAck: bool; early 
 
 # --------------------------------------------------------------- Certificate
 
-proc parseCertificate*(msg: Bytes; len: int; chain: var seq[seq[byte]]): int =
+proc parseCertificate*(msg: Bytes; len: int; chain: var seq[seq[byte]];
+                       allowed: nil ptr seq[int] = nil): int =
   ## A server's Certificate (an empty request context); the DER of each entry.
+  ## Per-certificate extensions are ignored; with `allowed`, one of another
+  ## type is refused (4.4.2: only what the ClientHello offered).
   chain = @[]
   var r = initReader(msg, 0, len)
   if not header(r, htCertificate, len): return alDecodeError
@@ -465,8 +476,14 @@ proc parseCertificate*(msg: Bytes; len: int; chain: var seq[seq[byte]]): int =
   if not r.ok or not r.atEnd: return alDecodeError
   while not list.atEnd:
     var der = vec24(list)
-    discard vec16(list)                          # per-certificate extensions: ignored
+    var exts = vec16(list)
     if der.left == 0 or not list.ok: return alDecodeError
+    if allowed != nil:
+      while not exts.atEnd:
+        let typ = u16(exts)
+        discard vec16(exts)
+        if not exts.ok: return alDecodeError
+        if not listed(allowed[], typ): return alUnsupportedExtension
     var c = newSeq[byte](der.left)
     copyMem(addr c[0], der.here, der.left)
     chain.add c
