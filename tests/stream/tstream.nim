@@ -171,7 +171,7 @@ proc main() {.passive.} =
   expect(l.isOpen, "listen")
   serve(l, echoTls)
   var s = default(TlsStream)
-  let rc = connectTls("127.0.0.1", port(l), addr gClient, addr s, "test.example")
+  let rc = connectTls(addr s, "127.0.0.1", port(l), addr gClient, "test.example")
   if rc != 0: echo "connectTls: ", rc, " alert ", tlsAlert(rc)
   expect(rc == 0 and isReady(addr s), "handshake over TCP")
   spawnTask sender(addr s)
@@ -191,7 +191,7 @@ proc main() {.passive.} =
   echo "PASS TlsStream: 1 MiB echoed over TCP, close_notify both ways"
   # A name the certificate does not carry: the handshake fails with bad_certificate.
   var bad = default(TlsStream)
-  let rc2 = connectTls("127.0.0.1", port(l), addr gClient, addr bad, "wrong.example")
+  let rc2 = connectTls(addr bad, "127.0.0.1", port(l), addr gClient, "wrong.example")
   expect(tlsAlert(rc2) == alBadCertificate, "wrong name refused")
   close(addr bad)
   echo "PASS TlsStream: a wrong name fails with bad_certificate"
@@ -200,7 +200,7 @@ proc main() {.passive.} =
   var l2 = listenTcp(0, "127.0.0.1")
   serve(l2, slowReader)
   var q = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l2), addr gClient, addr q, "test.example") == 0, "connect")
+  expect(connectTls(addr q, "127.0.0.1", port(l2), addr gClient, "test.example") == 0, "connect")
   var big = default(array[16384, byte])
   var total = 0
   while total < 3 * Total:
@@ -218,7 +218,7 @@ proc main() {.passive.} =
   var l4 = listenTcp(0, "127.0.0.1")
   serve(l4, lateReader)
   var z = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l4), addr gClient, addr z, "test.example") == 0, "connect")
+  expect(connectTls(addr z, "127.0.0.1", port(l4), addr gClient, "test.example") == 0, "connect")
   var sentZ = 0
   while true:
     let k = sendFrom(addr z, big, afterMs(150))
@@ -242,14 +242,14 @@ proc main() {.passive.} =
   var withCert = gClient
   withCert.clientCert = singleClientCert(addr ckc)
   var m = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l5), addr withCert, addr m, "test.example") == 0, "mTLS connect")
+  expect(connectTls(addr m, "127.0.0.1", port(l5), addr withCert, "test.example") == 0, "mTLS connect")
   var hi = "hello"
   expect(sendFrom(addr m, readable(bytesPtr(cast[pointer](hi.toCString)), hi.len)) == hi.len, "send")
   var mb = default(array[64, byte])
   expect(recvInto(addr m, mb) == hi.len and gClientLeaf == ckc.chain[0], "echo; the server saw our certificate")
   close(addr m)
   var n2 = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l5), addr gClient, addr n2, "test.example") == 0, "done on the client's side")
+  expect(connectTls(addr n2, "127.0.0.1", port(l5), addr gClient, "test.example") == 0, "done on the client's side")
   let r2 = recvInto(addr n2, mb)
   expect(tlsAlert(r2) == alCertificateRequired, "certificate_required: " & $r2)
   close(addr n2)
@@ -267,7 +267,7 @@ proc main() {.passive.} =
   var withEch = gClient
   withEch.echConfigs = echConfigList(@[echKey])
   var e = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l6), addr withEch, addr e, "test.example") == 0 and echAccepted(addr e),
+  expect(connectTls(addr e, "127.0.0.1", port(l6), addr withEch, "test.example") == 0 and echAccepted(addr e),
          "ECH connect")
   expect(sendFrom(addr e, readable(bytesPtr(cast[pointer](hi.toCString)), hi.len)) == hi.len, "send")
   expect(recvInto(addr e, mb) == hi.len and gEchName == "test.example" and gEchAccepted,
@@ -276,14 +276,14 @@ proc main() {.passive.} =
   var stale = gClient
   stale.echConfigs = echConfigList(@[staleKey])
   var r = default(TlsStream)
-  let rc6 = connectTls("127.0.0.1", port(l6), addr stale, addr r, "test.example")
+  let rc6 = connectTls(addr r, "127.0.0.1", port(l6), addr stale, "test.example")
   expect(rc6 == TlsEchRejected, "a stale config: TlsEchRejected, got " & $rc6)
   let retry = echRetryConfigs(addr r)
   close(addr r)
   expect(retry == echConfigList(@[echKey], true), "the retry configs")
   stale.echConfigs = retry
   var again = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l6), addr stale, addr again, "test.example") == 0 and echAccepted(addr again),
+  expect(connectTls(addr again, "127.0.0.1", port(l6), addr stale, "test.example") == 0 and echAccepted(addr again),
          "connected with the retry configs")
   close(addr again)
   discard close(l6)
@@ -293,7 +293,7 @@ proc main() {.passive.} =
   var l7 = listenTcp(0, "127.0.0.1")
   serve(l7, echAlertPeer)
   var fake = default(TlsStream)
-  let rc7 = connectTls("127.0.0.1", port(l7), addr withEch, addr fake, "test.example")
+  let rc7 = connectTls(addr fake, "127.0.0.1", port(l7), addr withEch, "test.example")
   expect(rc7 != TlsEchRejected and tlsAlert(rc7) == alEchRequired and echRetryConfigs(addr fake).len == 0,
          "a received ech_required: the alert, not a rejection, got " & $rc7)
   close(addr fake)
@@ -314,7 +314,7 @@ proc main() {.passive.} =
   var l8 = listenTcp(0, "127.0.0.1")
   serve(l8, gonePeer)
   var g = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l8), addr gClient, addr g, "test.example") == 0, "connect to a peer that leaves")
+  expect(connectTls(addr g, "127.0.0.1", port(l8), addr gClient, "test.example") == 0, "connect to a peer that leaves")
   var chunk = default(array[16384, byte])
   var sendRc = 1
   var sends = 0

@@ -66,7 +66,7 @@ proc main() {.passive.} =
   assert tlsListener.isOpen
   serve(tlsListener, receiver)
   var tls = default(TlsStream)
-  assert connectTls("127.0.0.1", tlsListener.port, addr clientConfig, addr tls, "test.example") == 0
+  assert connectTls(addr tls, "127.0.0.1", tlsListener.port, addr clientConfig, "test.example") == 0
   var listener = listenTcp(0, "127.0.0.1")
   assert listener.isOpen
   var producerTcp = connect("127.0.0.1", listener.port)

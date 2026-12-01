@@ -10,15 +10,15 @@ proc main() {.passive.} =
   var stream = default(TlsStream)
   let tok = newCancelToken()
   cancel(tok)
-  assert connectTls("127.0.0.1", 0, addr config, addr stream, tok=tok) == ECancelled
+  assert connectTls(addr stream, "127.0.0.1", 0, addr config, stop=tok) == ECancelled
   release(tok)
   # Pre-start cancellation leaves a default owner reusable.
-  assert connectTls("127.0.0.1\0suffix", 0, addr config, addr stream) == InvalidInput
+  assert connectTls(addr stream, "127.0.0.1\0suffix", 0, addr config) == InvalidInput
   assert not stream.isOpen
-  assert connectTls("127.0.0.1", 0, addr config, addr stream) == ResourceBusy
+  assert connectTls(addr stream, "127.0.0.1", 0, addr config) == ResourceBusy
   close(addr stream)
   close(addr stream)
-  assert connectTls("127.0.0.1", 0, addr config, addr stream, deadline=afterMs(0)) == IoTimedOut
+  assert connectTls(addr stream, "127.0.0.1", 0, addr config, deadline=afterMs(0)) == IoTimedOut
   close(addr stream)
 
   var listener = listenTcp(0, "127.0.0.1")
@@ -26,7 +26,7 @@ proc main() {.passive.} =
   let port = listener.port
   closeNow(listener)
   const refusedCode = when defined(macosx): -61 else: -111
-  let code = connectTls("127.0.0.1", port, addr config, addr stream, deadline=afterMs(5000))
+  let code = connectTls(addr stream, "127.0.0.1", port, addr config, deadline=afterMs(5000))
   assert code == refusedCode, "TLS TCP refusal code " & $code
   assert not stream.isOpen
   close(addr stream)

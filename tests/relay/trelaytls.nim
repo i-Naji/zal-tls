@@ -296,7 +296,7 @@ proc drainRelays() {.passive.} =
 proc tlsRoundTrip(port: uint16; skip: int; label: string) {.passive.} =
   ## 4 MiB through a TLS client; the first `skip` bytes are not echoed.
   var s = default(TlsStream)
-  expect(connectTls("127.0.0.1", port, addr gClient, addr s, "test.example") == 0, label & ": connect")
+  expect(connectTls(addr s, "127.0.0.1", port, addr gClient, "test.example") == 0, label & ": connect")
   s.conn.keyUpdateEvery = gKuEvery
   var tlsDone = false
   spawnTask tlsSender(addr s, addr tlsDone)
@@ -385,7 +385,7 @@ proc earlyRoundTrip(port: uint16; early, skip: int; label: string) {.passive.} =
   var s = default(TlsStream)
   var first = newSeq[byte](early)
   for i in 0 ..< early: first[i] = pattern(i)
-  expect(connectTls("127.0.0.1", port, addr gClient, addr s, "test.example",
+  expect(connectTls(addr s, "127.0.0.1", port, addr gClient, "test.example",
                     early = first) == 0, label & ": connect")
   var buf = newSeq[byte](20000)
   var sent = early
@@ -458,7 +458,7 @@ proc main() {.passive.} =
     gKuEvery = every
     # A TLS client through the terminator to the echo server.
     var s = default(TlsStream)
-    expect(connectTls("127.0.0.1", port(tl), addr gClient, addr s, "test.example") == 0, "connect")
+    expect(connectTls(addr s, "127.0.0.1", port(tl), addr gClient, "test.example") == 0, "connect")
     s.conn.keyUpdateEvery = every
     var tlsDone = false
     spawnTask tlsSender(addr s, addr tlsDone)

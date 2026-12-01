@@ -3,7 +3,7 @@
 #   import zal_net, zal_tls
 #
 #   let config = newClientConfig(systemTrust())
-#   var c = connect(config, "example.com", 443, dl = afterMs(5_000))
+#   var c = connect(config, "example.com", 443, deadline = afterMs(5_000))
 #   c.write "GET / HTTP/1.0\r\nHost: example.com\r\n\r\n"
 #
 #   let serverConfig = newServerConfig(certPem, keyPem)
@@ -57,19 +57,19 @@ proc newServerConfig*(certPem, keyPem: string; alpn: seq[string] = @[]): ServerC
   result = value
 
 proc connect*(config: ClientConfig; host: string; port: uint16; serverName = "";
-              dl: Deadline = never; stop: nil CancelToken = nil): Conn {.passive, raises.} =
-  ## Connect and run the handshake, all within `dl`. The certificate is
+              deadline: Deadline = never; stop: nil CancelToken = nil): Conn {.passive, raises.} =
+  ## Connect and run the handshake, all within `deadline`. The certificate is
   ## checked against `serverName`, or against `host` when that is empty.
-  result = connect(host, port, dl, stop)
-  secure(result, config, (if serverName.len > 0: serverName else: host), dl)
+  result = connect(host, port, deadline, stop)
+  secure(result, config, (if serverName.len > 0: serverName else: host), deadline)
 
 proc connect*(config: ClientConfig; host: string; port: uint16; request: openArray[byte];
-              serverName = ""; dl: Deadline = never;
+              serverName = ""; deadline: Deadline = never;
               stop: nil CancelToken = nil): Conn {.passive, raises.} =
   ## Connect and send `request` before returning. With a resumable session
   ## and `earlyData` on the configuration it goes as 0-RTT, which an attacker
   ## can replay: idempotent requests only.
-  result = connect(host, port, dl, stop)
+  result = connect(host, port, deadline, stop)
   let code = trySecure(result, config, (if serverName.len > 0: serverName else: host),
-                       dl, request)
+                       deadline, request)
   checkTls(code)

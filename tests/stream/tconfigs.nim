@@ -53,7 +53,7 @@ proc talk(config: ClientConfig; port: uint16) {.passive, raises.} =
 
 proc refusesHost(config: ClientConfig): bool {.passive.} =
   result = false
-  try: discard connect(config, "bad\0host", 1, dl = afterMs(5000))
+  try: discard connect(config, "bad\0host", 1, deadline = afterMs(5000))
   except ErrorCode as error: result = error == ValueError
 
 proc main() {.passive.} =

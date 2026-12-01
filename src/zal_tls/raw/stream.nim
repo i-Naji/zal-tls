@@ -7,7 +7,7 @@
 ##
 ## ```nim
 ## var s = default(TlsStream)
-## if connectTls("example.com", 443, addr cfg, addr s) == 0:
+## if connectTls(addr s, "example.com", 443, addr cfg) == 0:
 ##   discard sendFrom(addr s, req)
 ##   let n = recvInto(addr s, buf)
 ##   close(addr s)
@@ -169,23 +169,23 @@ proc isOpen*(s: TlsStream): bool =
 # Keep native TCP I/O in the protocol caller's passive frame. A borrowed
 # transport goes through its operation table.
 template readTransport(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
-                       tok: nil CancelToken = nil): int =
+                       stop: nil CancelToken = nil): int =
   block:
     if s.customTransport:
       var target = bytesPtr(p)
-      recvInto(s.transport, writable(target, n), deadline, tok)
+      recvInto(s.transport, writable(target, n), deadline, stop)
     else:
       var transferred = 0
-      fdRecvInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, tok)
+      fdRecvInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, stop)
       transferred
 
 template writeTransport(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
-                        tok: nil CancelToken = nil): int =
+                        stop: nil CancelToken = nil): int =
   block:
-    if s.customTransport: sendFrom(s.transport, readable(bytesPtr(p), n), deadline, tok)
+    if s.customTransport: sendFrom(s.transport, readable(bytesPtr(p), n), deadline, stop)
     else:
       var transferred = 0
-      fdSendInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, tok)
+      fdSendInline(nativeHandle(s.tcp), s.tcp.timeoutMs, p, n, deadline, transferred, stop)
       transferred
 
 proc endTransport(s: TlsStreamPtr) =
@@ -206,11 +206,11 @@ proc inputRoom(s: TlsStreamPtr): int =
   InCap - s.inHead - s.inLen
 
 proc writeRaw(s: TlsStreamPtr; p: Bytes; n: int; deadline: Deadline;
-              tok: nil CancelToken = nil): int {.passive.} =
+              stop: nil CancelToken = nil): int {.passive.} =
   ## All n bytes to the socket: 0, or the failing result.
   var off = 0
   while off < n:
-    let k = writeTransport(s, at(p, off), n - off, deadline, tok)
+    let k = writeTransport(s, at(p, off), n - off, deadline, stop)
     if k <= 0: return (if k < 0: k else: -1)
     off = off + k
   result = 0
@@ -231,7 +231,7 @@ proc controlOwed(s: TlsStreamPtr): bool =
   ## Something for `flushCtl`: queued records, or the half-close after them.
   lockedState(s, s.ctlLen > 0 or s.shutdownAfter)
 
-proc flushCtl(s: TlsStreamPtr; deadline: Deadline; tok: nil CancelToken = nil): int {.passive.} =
+proc flushCtl(s: TlsStreamPtr; deadline: Deadline; stop: nil CancelToken = nil): int {.passive.} =
   result = 0
   while true:
     var batch = default(array[CtlCap, byte])
@@ -245,22 +245,22 @@ proc flushCtl(s: TlsStreamPtr; deadline: Deadline; tok: nil CancelToken = nil): 
     if n == 0:
       if finish: endTransport(s)
       break
-    result = writeRaw(s, ptrOf(batch), n, deadline, tok)
+    result = writeRaw(s, ptrOf(batch), n, deadline, stop)
     if result < 0: return
 
-proc owedRecords(s: TlsStreamPtr; deadline: Deadline; tok: nil CancelToken = nil): int {.passive.} =
+proc owedRecords(s: TlsStreamPtr; deadline: Deadline; stop: nil CancelToken = nil): int {.passive.} =
   ## The writer, before sealing data: queued records, the key update the
   ## peer asked for, ours when the key has sealed enough; nothing parks
   ## between the last of these and the caller's seal.
   result = 0
   while true:
     if controlLength(s) > 0:
-      result = flushCtl(s, deadline, tok)
+      result = flushCtl(s, deadline, stop)
     else:
       var m = lockedState(s, takeControl(s.conn, ptrOf(s.outb), OutCap))
       if m == 0 and lockedState(s, keyUpdateDue(s.conn)): m = lockedState(s, keyUpdate(s.conn, false, ptrOf(s.outb), OutCap))
       if m == 0: return
-      result = writeRaw(s, ptrOf(s.outb), m, deadline, tok)
+      result = writeRaw(s, ptrOf(s.outb), m, deadline, stop)
     if result < 0: return
 
 proc fail(s: TlsStreamPtr; code: int): int =
@@ -269,7 +269,7 @@ proc fail(s: TlsStreamPtr; code: int): int =
   result = code
 
 proc sendEarly(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
-               tok: nil CancelToken = nil): int {.passive.} =
+               stop: nil CancelToken = nil): int {.passive.} =
   ## Client: `p[0 ..< n]` as 0-RTT records right after the ClientHello, as
   ## far as the ticket allows: the bytes sent so (the rest goes after the
   ## handshake), or a failure.
@@ -280,18 +280,18 @@ proc sendEarly(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
     copyMem(addr s.outb[RecordHeaderLen], addr src[result], k)
     let m = sealEarly(s.conn, ptrOf(s.outb), 0, k)
     if m == 0: break                              # over the ticket's limit: after the handshake
-    let w = writeRaw(s, ptrOf(s.outb), m, deadline, tok)
+    let w = writeRaw(s, ptrOf(s.outb), m, deadline, stop)
     if w < 0: return fail(s, w)
     result = result + k
 
 proc handshake(s: TlsStreamPtr; deadline: Deadline; earlyP: nil pointer; earlyLen: int;
-               earlySent: var int; tok: nil CancelToken = nil): int {.passive.} =
+               earlySent: var int; stop: nil CancelToken = nil): int {.passive.} =
   ## The handshake; a client's 0-RTT data (`earlyP`, `earlyLen`) goes right
   ## after its ClientHello when the ticket allows, `earlySent` bytes of it.
   var r = default(StepResult)
   var triedEarly = false
   while true:
-    if cancelled(tok): return fail(s, ECancelled)
+    if cancelled(stop): return fail(s, ECancelled)
     let st = lockedState(s, step(s.conn, at(ptrOf(s.inb), s.inHead), s.inLen, ptrOf(s.outb), OutCap, r))
     if st == stEarlyData:
       # Server: 0-RTT taken, kept for the application (before its input moves).
@@ -300,25 +300,25 @@ proc handshake(s: TlsStreamPtr; deadline: Deadline; earlyP: nil pointer; earlyLe
     dropInput(s, r.consumed)
     case st
     of stSend:
-      let w = writeRaw(s, ptrOf(s.outb), r.outLen, deadline, tok)
+      let w = writeRaw(s, ptrOf(s.outb), r.outLen, deadline, stop)
       if w < 0: return fail(s, w)
       let ep = earlyP
       if not triedEarly and ep != nil and earlyLen > 0 and s.conn.earlyWrite:
         triedEarly = true
-        let k = sendEarly(s, ep, earlyLen, deadline, tok)
+        let k = sendEarly(s, ep, earlyLen, deadline, stop)
         if k < 0: return k
         earlySent = k
     of stNeedInput:
       let room = inputRoom(s)
       if room == 0: return fail(s, TlsFailed - alInternalError)
-      let n = readTransport(s, addr s.inb[s.inHead + s.inLen], room, deadline, tok)
+      let n = readTransport(s, addr s.inb[s.inHead + s.inLen], room, deadline, stop)
       if n == 0: return fail(s, TlsEof)
       if n < 0: return fail(s, n)
       s.inLen = s.inLen + n
     of stReady:
       return 0
     of stFailed:
-      if r.outLen > 0: discard writeRaw(s, ptrOf(s.outb), r.outLen, deadline, tok)
+      if r.outLen > 0: discard writeRaw(s, ptrOf(s.outb), r.outLen, deadline, stop)
       # (The client's own ech_required: `echRejected` is set only then.)
       if s.conn.role == roleClient and s.conn.echRejected and r.alert == alEchRequired:
         return fail(s, TlsEchRejected)
@@ -338,7 +338,7 @@ proc sealApplication(s: TlsStreamPtr; p: pointer; size: int): int =
   result = sealApp(s.conn, ptrOf(s.outb), 0, size)
 
 proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
-               tok: nil CancelToken = nil): int {.passive.}
+               stop: nil CancelToken = nil): int {.passive.}
 
 proc earlyStart(early: openArray[byte]): nil pointer {.inline.} =
   if early.len == 0: result = nil
@@ -346,25 +346,25 @@ proc earlyStart(early: openArray[byte]): nil pointer {.inline.} =
 
 proc clientHandshake(s: TlsStreamPtr; deadline: Deadline; handshakeMs: int;
                      earlyData: nil pointer; earlyLen: int;
-                     tok: nil CancelToken): int {.passive.} =
+                     stop: nil CancelToken): int {.passive.} =
   ## The client handshake, then whatever part of `earlyData` did not go as
   ## 0-RTT. See `connectTls` for the rules.
   var sent = 0
-  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), earlyData, earlyLen, sent, tok)
+  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), earlyData, earlyLen, sent, stop)
   let ed = earlyData
   if result != 0 or ed == nil or earlyLen <= 0: return
   if s.conn.earlyRejected and s.conn.earlyAlpnChanged: return TlsEarlyNotSent   # (4.2.10)
   var off = if s.conn.earlyAccepted: sent else: 0  # refused 0-RTT is sent again
   let src = cast[Bytes](ed)
   while off < earlyLen:
-    let k = sendFrom(s, readable(offset(src, off), earlyLen - off), deadline, tok)
+    let k = sendFrom(s, readable(offset(src, off), earlyLen - off), deadline, stop)
     if k <= 0: return (if k < 0: k else: fail(s, TlsFailed - alInternalError))
     off = off + k
 
-proc connectTls*(host: string; port: uint16; cfg: ClientConfigPtr; s: TlsStreamPtr;
-                 serverName = ""; deadline = never; timeoutMs = 10_000;
-                 handshakeMs = DefaultHandshakeMs; early: openArray[byte] = [];
-                 tok: nil CancelToken = nil): int {.passive.} =
+proc connectTls*(s: TlsStreamPtr; host: string; port: uint16; cfg: ClientConfigPtr;
+                 serverName = ""; deadline = never; stop: nil CancelToken = nil;
+                 timeoutMs = 10_000; handshakeMs = DefaultHandshakeMs;
+                 early: openArray[byte] = []): int {.passive.} =
   ## Connect to host:port and run the handshake (verifying `serverName`,
   ## or `host` when it is ""), within `handshakeMs` and `deadline`: 0,
   ## a negative TCP/resolver result (including IoTimedOut), or
@@ -383,86 +383,86 @@ proc connectTls*(host: string; port: uint16; cfg: ClientConfigPtr; s: TlsStreamP
   ## no ECH now), there until `close`. Configs that cannot be used fail at
   ## once (TlsFailed - internal_error): no hello with the name in clear.
   if s.initialized: return ResourceBusy
-  retain(tok)
-  defer: release(tok)
-  if cancelled(tok): return ECancelled
+  retain(stop)
+  defer: release(stop)
+  if cancelled(stop): return ECancelled
   initState(s)
-  let connectionCode = connectInto(addr s.tcp, host, port, timeoutMs, tok = tok, deadline = deadline)
+  let connectionCode = connectInto(addr s.tcp, host, port, timeoutMs, deadline = deadline, stop = stop)
   if connectionCode != 0: return fail(s, connectionCode)
   if not initClient(s.conn, cfg, if serverName.len > 0: serverName else: host):
     return fail(s, TlsFailed - alInternalError)
-  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, stop)
 
 proc acceptTls*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ServerConfigPtr; deadline = never;
-                handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil): int {.passive.} =
+                stop: nil CancelToken = nil; handshakeMs = DefaultHandshakeMs): int {.passive.} =
   ## Take over an accepted connection (tcp is left closed: its descriptor
   ## now belongs to `s`) and run the server handshake within `handshakeMs`
   ## and `deadline`: 0 or a failure as for `connectTls`. With a ticketer the
   ## server resumes and issues tickets; 0-RTT it takes (`maxEarlyData`,
   ## `s.conn.earlyAccepted`) is what `recvInto` gives first — replayable.
   if s.initialized: return ResourceBusy
-  retain(tok)
-  defer: release(tok)
-  if cancelled(tok): return ECancelled
+  retain(stop)
+  defer: release(stop)
+  if cancelled(stop): return ECancelled
   initState(s)
   s.tcp = takeTcp(tcp)
   if not initServer(s.conn, cfg): return fail(s, TlsFailed - alInternalError)
   var none = 0
-  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), nil, 0, none, tok)
+  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), nil, 0, none, stop)
 
 proc takeClient*(s: TlsStreamPtr; tcp: TcpStreamPtr; cfg: ClientConfigPtr;
-                 serverName: string; deadline = never;
-                 handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil;
+                 serverName: string; deadline = never; stop: nil CancelToken = nil;
+                 handshakeMs = DefaultHandshakeMs;
                  early: openArray[byte] = []): int {.passive.} =
   ## Transfer an already-connected quiescent TCP owner and use direct I/O.
   ## Pre-initialization rejection preserves tcp; started handshakes consume it.
   ## `early` as for `connectTls`.
   if s.initialized: return ResourceBusy
   if not tcp[].isOpen: return ResourceClosed
-  retain(tok)
-  defer: release(tok)
-  if cancelled(tok): return ECancelled
+  retain(stop)
+  defer: release(stop)
+  if cancelled(stop): return ECancelled
   initState(s)
   s.tcp = takeTcp(tcp)
   if not initClient(s.conn, cfg, serverName): return fail(s, TlsFailed - alInternalError)
-  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, stop)
 
 proc unsafeWrapClient*(s: TlsStreamPtr; underlying: StreamView; cfg: ClientConfigPtr;
-                 serverName: string; deadline = never;
-                 handshakeMs = DefaultHandshakeMs; tok: nil CancelToken = nil;
-                 early: openArray[byte] = []): int {.passive.} =
+                       serverName: string; deadline = never; stop: nil CancelToken = nil;
+                       handshakeMs = DefaultHandshakeMs;
+                       early: openArray[byte] = []): int {.passive.} =
   ## Borrow a transport. It must outlive s and every pending TLS operation.
   ## On failure, close(s) releases TLS state but does not close the transport.
   ## `early` as for `connectTls`.
   if s.initialized: return ResourceBusy
   if not isOpen(underlying): return ResourceClosed
-  retain(tok)
-  defer: release(tok)
-  if cancelled(tok): return ECancelled
+  retain(stop)
+  defer: release(stop)
+  if cancelled(stop): return ECancelled
   initState(s)
   s.customTransport = true
   s.transport = underlying
   if not initClient(s.conn, cfg, serverName): return fail(s, TlsFailed - alInternalError)
-  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, tok)
+  result = clientHandshake(s, deadline, handshakeMs, earlyStart(early), early.len, stop)
 
 proc unsafeWrapServer*(s: TlsStreamPtr; underlying: StreamView; cfg: ServerConfigPtr;
-                 deadline = never; handshakeMs = DefaultHandshakeMs;
-                 tok: nil CancelToken = nil): int {.passive.} =
+                       deadline = never; stop: nil CancelToken = nil;
+                       handshakeMs = DefaultHandshakeMs): int {.passive.} =
   ## Borrow an accepted transport; close(s) does not close its owner.
   if s.initialized: return ResourceBusy
   if not isOpen(underlying): return ResourceClosed
-  retain(tok)
-  defer: release(tok)
-  if cancelled(tok): return ECancelled
+  retain(stop)
+  defer: release(stop)
+  if cancelled(stop): return ECancelled
   initState(s)
   s.customTransport = true
   s.transport = underlying
   if not initServer(s.conn, cfg): return fail(s, TlsFailed - alInternalError)
   var sent = 0
-  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), nil, 0, sent, tok)
+  result = handshake(s, earlier(deadline, afterMs(handshakeMs)), nil, 0, sent, stop)
 
 proc kernelRecv(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
-                tok: nil CancelToken = nil): int {.passive.} =
+                stop: nil CancelToken = nil): int {.passive.} =
   ## kTLS reading: application data straight into p; control records
   ## handled here (a KeyUpdate: new kernel keys; close_notify: the end). A
   ## read smaller than a control record goes through `inb` (idle under
@@ -470,7 +470,7 @@ proc kernelRecv(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
   var res = 0
   let small = n < KtlsSmallRead
   while true:
-    if cancelled(tok): return ECancelled
+    if cancelled(stop): return ECancelled
     var t = 0
     let dst = if small: cast[pointer](addr s.inb[0]) else: p
     let k = ktlsRecv(nativeHandle(s.tcp), dst, (if small: InCap else: n), t)
@@ -503,7 +503,7 @@ proc kernelRecv(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
       return fail(s, TlsFailed - alUnexpectedMessage)
     if k == 0: return fail(s, TlsTruncated)
     if k != KtlsAgain: return fail(s, k)
-    parkIo(nativeHandle(s.tcp), {evRead}, limit(s.tcp.timeoutMs, deadline), res, tok)
+    parkIo(nativeHandle(s.tcp), {evRead}, limit(s.tcp.timeoutMs, deadline), res, stop)
     if res <= 0: return (if res < 0: res else: IoTimedOut)
 
 proc recordRest(s: TlsStreamPtr): int =
@@ -514,19 +514,19 @@ proc recordRest(s: TlsStreamPtr): int =
   result = max(0, n - s.inLen)
 
 proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
-               tok: nil CancelToken = nil): int {.passive.} =
+               stop: nil CancelToken = nil): int {.passive.} =
   ## Up to `buf.len` bytes of application data: > 0 bytes, 0 at close_notify,
   ## or a failure (TlsTruncated when TCP ended without close_notify).
   let n = buf.len
   if n == 0: return 0
   let p = dataPtr(buf)
   if not s.initialized: return ResourceClosed
-  retain(tok)
-  defer: release(tok)
+  retain(stop)
+  defer: release(stop)
   ioCheckpoint(min(n, MaxPlaintext))
   if not s.initialized: return ResourceClosed
   if expired(deadline): return IoTimedOut
-  if cancelled(tok): return ECancelled
+  if cancelled(stop): return ECancelled
   if s.earlyAt < s.early.len:                   # 0-RTT first, never with later bytes in one read
     let k = min(n, s.early.len - s.earlyAt)
     copyMem(p, at(base(s.early), s.earlyAt), k)
@@ -536,7 +536,7 @@ proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
   while true:
     ioCheckpoint(0)
     if expired(deadline): return IoTimedOut
-    if cancelled(tok) or stopping(): return ECancelled
+    if cancelled(stop) or stopping(): return ECancelled
     if s.pendLen > 0:
       let k = min(n, s.pendLen)
       copyMem(p, addr s.inb[s.pendOff], k)
@@ -546,7 +546,7 @@ proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
       return k
     if failureCode(s) != 0: return failureCode(s)
     if s.peerClosed: return 0
-    if s.krx: return kernelRecv(s, p, n, deadline, tok)
+    if s.krx: return kernelRecv(s, p, n, deadline, stop)
     if s.rxWanted and s.inLen == 0:
       # A record boundary: the kernel opens the records from here on.
       s.rxWanted = false
@@ -567,7 +567,7 @@ proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
         if room == 0: return fail(s, TlsFailed - alInternalError)
         # Before the kernel takes reading over: no byte past this record.
         let want = if s.rxWanted: min(recordRest(s), room) else: room
-        let k = readTransport(s, addr s.inb[s.inHead + s.inLen], want, deadline, tok)
+        let k = readTransport(s, addr s.inb[s.inHead + s.inLen], want, deadline, stop)
         if k == 0: return fail(s, TlsTruncated)
         if k < 0: return k                     # a timeout or error; the stream stays usable after a timeout
         s.inLen = s.inLen + k
@@ -592,28 +592,28 @@ proc recvInto*(s: TlsStreamPtr; buf: var openArray[byte]; deadline = never;
       return fail(s, TlsFailed - r.alert)
 
 proc kernelSendAll(s: TlsStreamPtr; ctype: int; p: Bytes; n: int; deadline: Deadline;
-                   tok: nil CancelToken = nil): int {.passive.} =
+                   stop: nil CancelToken = nil): int {.passive.} =
   ## kTLS: one control record, waiting for room: 0 or the failure.
   var res = 0
   while true:
-    if cancelled(tok): return ECancelled
+    if cancelled(stop): return ECancelled
     let k = ktlsSendRecord(nativeHandle(s.tcp), ctype, p, n)
     if k == n: return 0
     if k >= 0 or k != KtlsAgain: return (if k < 0: k else: -1)   # a control record goes whole
-    parkIo(nativeHandle(s.tcp), {evWrite}, limit(s.tcp.timeoutMs, deadline), res, tok)
+    parkIo(nativeHandle(s.tcp), {evWrite}, limit(s.tcp.timeoutMs, deadline), res, stop)
     if res <= 0: return (if res < 0: res else: IoTimedOut)
 
 proc kernelKeyUpdate(s: TlsStreamPtr; deadline: Deadline;
-                     tok: nil CancelToken = nil): int {.passive.} =
+                     stop: nil CancelToken = nil): int {.passive.} =
   ## kTLS: our KeyUpdate as a record, then the kernel's new send keys.
   var msg = [24'u8, 0, 0, 1, 0]
-  result = kernelSendAll(s, 22, ptrOf(msg), msg.len, deadline, tok)
+  result = kernelSendAll(s, 22, ptrOf(msg), msg.len, deadline, stop)
   if result == 0:
     if not lockedState(s, rollWriteKey(s.conn)): return TlsFailed - alInternalError
     result = lockedState(s, installKernelKeys(s.conn, nativeHandle(s.tcp), true))
 
 template kernelPrepareInline(s: TlsStreamPtr; upcoming: int; deadline: Deadline;
-                             tok: nil CancelToken; outcome: var int) =
+                             stop: nil CancelToken; outcome: var int) =
   ## Run in the writer's existing passive frame. Only a due control record
   ## enters the cold KeyUpdate operation; ordinary payload creates no frame.
   block:
@@ -629,18 +629,18 @@ template kernelPrepareInline(s: TlsStreamPtr; upcoming: int; deadline: Deadline;
       else:
         due = uint64(sq) >= limit
     if outcome == 0 and due:
-      outcome = kernelKeyUpdate(s, deadline, tok)
+      outcome = kernelKeyUpdate(s, deadline, stop)
 
 proc kernelSend(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
-                tok: nil CancelToken = nil): int {.passive.} =
+                stop: nil CancelToken = nil): int {.passive.} =
   ## kTLS writing (the writer held): owed or due key updates, then plaintext.
-  kernelPrepareInline(s, n, deadline, tok, result)
+  kernelPrepareInline(s, n, deadline, stop, result)
   if result != 0: return
-  result = writeRaw(s, cast[Bytes](p), n, deadline, tok)
+  result = writeRaw(s, cast[Bytes](p), n, deadline, stop)
   if result == 0: result = n
 
 proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
-               tok: nil CancelToken = nil): int {.passive.} =
+               stop: nil CancelToken = nil): int {.passive.} =
   ## Up to 16384 bytes of `data` as one record (with kTLS: all of it): the
   ## count taken, TlsClosed after `shutdownWrite`, or a failure.
   let n = data.len
@@ -648,21 +648,21 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
   let p = dataPtr(data)
   if not s.initialized: return ResourceClosed
   if failureCode(s) != 0: return failureCode(s)
-  retain(tok)
-  defer: release(tok)
+  retain(stop)
+  defer: release(stop)
   ioCheckpoint(min(n, MaxPlaintext))
   if not s.initialized: return ResourceClosed
   if failureCode(s) != 0: return failureCode(s)
-  if cancelled(tok) or stopping(): return ECancelled
+  if cancelled(stop) or stopping(): return ECancelled
   if expired(deadline): return IoTimedOut
   # A free writer is one compare and swap; only a busy one parks.
-  if not tryTakeWriter(addr s.writer) and not takeWriter(addr s.writer, deadline, tok):
-    return (if cancelled(tok): ECancelled else: IoTimedOut)
+  if not tryTakeWriter(addr s.writer) and not takeWriter(addr s.writer, deadline, stop):
+    return (if cancelled(stop): ECancelled else: IoTimedOut)
   if s.ktx:
     if lockedState(s, writeClosed(s.conn)):
       giveWriter(s)
       return TlsClosed
-    result = kernelSend(s, p, n, deadline, tok)
+    result = kernelSend(s, p, n, deadline, stop)
     giveWriter(s)
     if result < 0: discard fail(s, result)
     return
@@ -679,16 +679,16 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
       if lockedState(s, writeClosed(s.conn)):
         result = TlsClosed
         break
-      result = owedRecords(s, deadline, tok)
+      result = owedRecords(s, deadline, stop)
       if result != 0: break
       continue
     if m == 0:
       # Closed for writing, or the record layer can seal no more.
       result = if lockedState(s, writeClosed(s.conn)): TlsClosed else: TlsFailed - alInternalError
     else:
-      result = writeRaw(s, ptrOf(s.outb), m, deadline, tok)
+      result = writeRaw(s, ptrOf(s.outb), m, deadline, stop)
       if result == 0:
-        if controlOwed(s): result = flushCtl(s, deadline, tok)
+        if controlOwed(s): result = flushCtl(s, deadline, stop)
         if result == 0: result = k
     break
   giveWriter(s)

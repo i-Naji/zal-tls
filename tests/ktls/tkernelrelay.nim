@@ -79,7 +79,7 @@ proc main() {.passive.} =
   var remote = listenTcp(0, "127.0.0.1")
   serve(remote, echoPeer)
   var tls = default(TlsStream)
-  assert connectTls("127.0.0.1", remote.port, addr clientConfig, addr tls, "test.example") == 0
+  assert connectTls(addr tls, "127.0.0.1", remote.port, addr clientConfig, "test.example") == 0
   var listener = listenTcp(0, "127.0.0.1")
   var plain = connect("127.0.0.1", listener.port)
   var forwardingPlain = accept(listener)

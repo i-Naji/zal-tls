@@ -99,7 +99,7 @@ proc streamCase(l: TcpListener; clientKtls, serverKtls, request: bool; every: ui
   gKtlsServer = serverKtls
   gEvery = every
   var c = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l), addr gClient, addr c, "test.example") == 0, "connect")
+  expect(connectTls(addr c, "127.0.0.1", port(l), addr gClient, "test.example") == 0, "connect")
   c.conn.keyUpdateEvery = every
   if gClient.suites.len == 1: expect(suite(c.conn) == gClient.suites[0], label & ": the suite asked for")
   if clientKtls: expect(useKtls(addr c) == 0, "client useKtls")
@@ -194,7 +194,7 @@ proc reviewCases() {.passive.} =
   # The ULP attached, no keys: the socket passes plaintext; user space goes on.
   gKtlsServer = false
   var u = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l2), addr gClient, addr u, "test.example") == 0, "connect")
+  expect(connectTls(addr u, "127.0.0.1", port(l2), addr gClient, "test.example") == 0, "connect")
   expect(ktlsAttach(nativeHandle(u.tcp)) == 0, "attach only")
   var buf = default(array[65536, byte])
   for i in 0 ..< 60000: buf[i] = pattern(i)
@@ -212,7 +212,7 @@ proc reviewCases() {.passive.} =
   var l3 = listenTcp(0, "127.0.0.1")
   serve(l3, burster)
   var b = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l3), addr gClient, addr b, "test.example") == 0, "connect")
+  expect(connectTls(addr b, "127.0.0.1", port(l3), addr gClient, "test.example") == 0, "connect")
   got = 0
   var all = newSeq[byte](2 * Burst)
   var n = recvInto(addr b, all.toOpenArray(0, 99))
@@ -240,7 +240,7 @@ proc reviewCases() {.passive.} =
   serve(l4, echoKtls)
   gKtlsServer = true
   var o = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l4), addr gClient, addr o, "test.example") == 0, "connect")
+  expect(connectTls(addr o, "127.0.0.1", port(l4), addr gClient, "test.example") == 0, "connect")
   expect(useKtls(addr o) == 0, "useKtls")
   for i in 0 ..< 10: buf[i] = byte(i + 1)
   expect(sendFrom(addr o, buf.toOpenArray(0, 9)) == 10, "ten bytes")
@@ -261,7 +261,7 @@ proc reviewCases() {.passive.} =
   var l5 = listenTcp(0, "127.0.0.1")
   serve(l5, lateReader)
   var z = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l5), addr gClient, addr z, "test.example") == 0, "connect")
+  expect(connectTls(addr z, "127.0.0.1", port(l5), addr gClient, "test.example") == 0, "connect")
   expect(useKtls(addr z) == 0, "useKtls")
   while true:
     let k = sendFrom(addr z, buf.toOpenArray(0, 65535), afterMs(150))
@@ -277,7 +277,7 @@ proc reviewCases() {.passive.} =
   var l6 = listenTcp(0, "127.0.0.1")
   serve(l6, corrupter)
   var k6 = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l6), addr gClient, addr k6, "test.example") == 0, "connect")
+  expect(connectTls(addr k6, "127.0.0.1", port(l6), addr gClient, "test.example") == 0, "connect")
   expect(useKtls(addr k6, rx = false) == 0, "useKtls, sending only")
   let r6 = recvInto(addr k6, buf)
   expect(tlsAlert(r6) == alBadRecordMac, "the corrupt record fails: " & $r6)
@@ -291,7 +291,7 @@ proc main() {.passive.} =
   var l = listenTcp(0, "127.0.0.1")
   serve(l, accept1)
   var c = default(TlsStream)
-  expect(connectTls("127.0.0.1", port(l), addr gClient, addr c, "test.example") == 0, "connect")
+  expect(connectTls(addr c, "127.0.0.1", port(l), addr gClient, "test.example") == 0, "connect")
   var spins = 0
   while not gAccepted and spins < 100:
     parkUntil(afterMs(10))

@@ -77,7 +77,7 @@ proc cancelledHandshake(tcp: TcpStreamPtr): int {.passive.} =
   var done = default(Event)
   retain(tok)
   spawnTask cancelSoon(tok, addr done)
-  expect(acceptTls(addr tls, tcp, addr server, tok = tok) == ECancelled,
+  expect(acceptTls(addr tls, tcp, addr server, stop = tok) == ECancelled,
          "cancel server handshake waiting for ClientHello")
   expect(not tcp[].isOpen, "started handshake owns accepted TCP on failure")
   expect(wait(addr done, afterMs(2000)) == wrReady, "server canceller finished")
@@ -91,7 +91,7 @@ proc echoBorrowed(tcp: TcpStreamPtr): int {.passive.} =
   var rejected = default(TlsStream)
   let stopped = newCancelToken()
   cancel(stopped)
-  expect(acceptTls(addr rejected, tcp, addr server, tok = stopped) == ECancelled,
+  expect(acceptTls(addr rejected, tcp, addr server, stop = stopped) == ECancelled,
          "pre-cancelled accept does not take the TCP owner")
   expect(tcp[].isOpen, "TCP owner preserved on rejected accept")
   close(addr rejected)
@@ -187,16 +187,16 @@ proc main() {.passive.} =
   var tls = default(TlsStream)
   let stopped = newCancelToken()
   cancel(stopped)
-  expect(connectTls("localhost", port(listener), addr client, addr tls, tok = stopped) == ECancelled,
+  expect(connectTls(addr tls, "localhost", port(listener), addr client, stop = stopped) == ECancelled,
          "pre-cancelled connect before DNS/TCP")
   let transport = unsafeBorrowStream(addr owner.state, addr ops)
-  expect(unsafeWrapClient(addr tls, transport, addr client, "test.example", tok=stopped) == ECancelled,
+  expect(unsafeWrapClient(addr tls, transport, addr client, "test.example", stop=stopped) == ECancelled,
          "pre-cancelled borrowed construction")
   expect(unsafeWrapClient(addr tls, transport, addr client, "test.example") == 0,
          "standard backend borrowed construction")
   expect(useKtls(addr tls) == NotSupported, "custom transport has no native kTLS handle")
   var payload = [1'u8, 2, 3, 4]
-  expect(sendFrom(addr tls, payload, tok = stopped) == ECancelled and isReady(addr tls),
+  expect(sendFrom(addr tls, payload, stop = stopped) == ECancelled and isReady(addr tls),
          "cancellation before sealing leaves TLS usable")
   release(stopped)
   expect(sendFrom(addr tls, payload) == 4, "send")
@@ -234,8 +234,8 @@ proc main() {.passive.} =
   var handshakeDone = default(Event)
   retain(handshakeToken)
   spawnTask cancelSoon(handshakeToken, addr handshakeDone)
-  expect(connectTls("127.0.0.1", port(quietListener), addr client, addr handshake,
-                    "test.example", tok = handshakeToken) == ECancelled,
+  expect(connectTls(addr handshake, "127.0.0.1", port(quietListener), addr client,
+                    "test.example", stop = handshakeToken) == ECancelled,
          "cancel client handshake waiting for ServerHello")
   expect(wait(addr handshakeDone, afterMs(2000)) == wrReady, "client canceller finished")
   release(handshakeToken)

@@ -67,9 +67,9 @@ proc request(port: uint16; req: string; asEarly: bool): string {.passive.} =
   ## One request, echoed; the stream's flags are checked by the caller.
   var s = default(TlsStream)
   var r = req
-  let rc = if asEarly: connectTls("127.0.0.1", port, addr gClient, addr s, "test.example",
+  let rc = if asEarly: connectTls(addr s, "127.0.0.1", port, addr gClient, "test.example",
                                   early = readable(bytesPtr(cast[pointer](r.toCString)), r.len))
-           else: connectTls("127.0.0.1", port, addr gClient, addr s, "test.example")
+           else: connectTls(addr s, "127.0.0.1", port, addr gClient, "test.example")
   expect(rc == 0, "connect: " & $rc)
   if not asEarly: expect(sendFrom(addr s, readable(bytesPtr(cast[pointer](r.toCString)), r.len)) == r.len, "send")
   var buf = default(array[256, byte])
@@ -122,7 +122,7 @@ proc main() {.passive.} =
   gServer.alpn = @["http/1.1"]
   var s5 = default(TlsStream)
   var h2 = "PRI * HTTP/2.0"
-  let rc5 = connectTls("127.0.0.1", port(l), addr gClient, addr s5, "test.example",
+  let rc5 = connectTls(addr s5, "127.0.0.1", port(l), addr gClient, "test.example",
                        early = readable(bytesPtr(cast[pointer](h2.toCString)), h2.len))
   expect(rc5 == TlsEarlyNotSent and isReady(addr s5) and alpn(addr s5) == "http/1.1", "not sent again: " & $rc5)
   var later = "GET /"

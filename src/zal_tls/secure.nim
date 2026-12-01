@@ -78,15 +78,15 @@ proc releaseLayer(ctx: pointer) {.nimcall.} =
     if below != nil: s.innerRelease(below)
     dealloc(s)
 
-proc layerRecv(ctx: pointer; buf: var openArray[byte]; until: Deadline;
-               tok: nil CancelToken): int {.nimcall, passive.} =
+proc layerRecv(ctx: pointer; buf: var openArray[byte]; deadline: Deadline;
+               stop: nil CancelToken): int {.nimcall, passive.} =
   let s = cast[SecuredPtr](ctx)
-  result = recvInto(addr s.stream, buf, until, tok)
+  result = recvInto(addr s.stream, buf, deadline, stop)
 
-proc layerSend(ctx: pointer; data: openArray[byte]; until: Deadline;
-               tok: nil CancelToken): int {.nimcall, passive.} =
+proc layerSend(ctx: pointer; data: openArray[byte]; deadline: Deadline;
+               stop: nil CancelToken): int {.nimcall, passive.} =
   let s = cast[SecuredPtr](ctx)
-  result = sendFrom(addr s.stream, data, until, tok)
+  result = sendFrom(addr s.stream, data, deadline, stop)
 
 proc layerShutdownWrite(ctx: pointer) {.nimcall.} =
   let s = cast[SecuredPtr](ctx)
@@ -142,7 +142,7 @@ template handshakeOn(connection: var netconn.Conn; s: SecuredPtr;
     code
 
 proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;
-                dl: Deadline = never; early: openArray[byte] = []): int {.passive.} =
+                deadline: Deadline = never; early: openArray[byte] = []): int {.passive.} =
   ## The client handshake with the failure as a code: 0, or a negative zal
   ## error. For callers that cannot raise, such as a server's accept hook.
   ## A failure closes the connection.
@@ -152,35 +152,35 @@ proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverNam
   ## An attacker can replay 0-RTT, so only an idempotent request belongs there.
   let s = newSecured()
   s.client = config
-  let until = budget(connection, dl)
+  let until = budget(connection, deadline)
   let stop = cancelToken(connection)
   result = handshakeOn(connection, s,
     unsafeWrapClient(addr s.stream, under, unsafeBorrowConfig(config), serverName,
-                     until, tok = stop, early = early),
+                     until, stop, early = early),
     takeClient(addr s.stream, socket, unsafeBorrowConfig(config), serverName,
-               until, tok = stop, early = early))
+               until, stop, early = early))
 
 proc trySecure*(connection: var netconn.Conn; config: ServerConfigRef;
-                dl: Deadline = never): int {.passive.} =
+                deadline: Deadline = never): int {.passive.} =
   ## The server handshake with the failure as a code.
   let s = newSecured()
   s.server = config
-  let until = budget(connection, dl)
+  let until = budget(connection, deadline)
   let stop = cancelToken(connection)
   result = handshakeOn(connection, s,
-    unsafeWrapServer(addr s.stream, under, unsafeBorrowConfig(config), until, tok = stop),
-    acceptTls(addr s.stream, socket, unsafeBorrowConfig(config), until, tok = stop))
+    unsafeWrapServer(addr s.stream, under, unsafeBorrowConfig(config), until, stop),
+    acceptTls(addr s.stream, socket, unsafeBorrowConfig(config), until, stop))
 
 proc secure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;
-             dl: Deadline = never) {.passive, raises.} =
+             deadline: Deadline = never; early: openArray[byte] = []) {.passive, raises.} =
   ## Run the client handshake on a connected `Conn` and verify the server
-  ## against `serverName`. `dl` bounds the handshake. A failure raises and
-  ## leaves the connection closed.
-  checkTls(trySecure(connection, config, serverName, dl))
+  ## against `serverName`. `deadline` bounds the handshake. A failure raises
+  ## and leaves the connection closed. `early` as for `trySecure`.
+  checkTls(trySecure(connection, config, serverName, deadline, early))
 
-proc secure*(connection: var netconn.Conn; config: ServerConfigRef; dl: Deadline = never) {.passive, raises.} =
+proc secure*(connection: var netconn.Conn; config: ServerConfigRef; deadline: Deadline = never) {.passive, raises.} =
   ## Run the server handshake on an accepted `Conn`.
-  checkTls(trySecure(connection, config, dl))
+  checkTls(trySecure(connection, config, deadline))
 
 proc secured(c: netconn.Conn): nil SecuredPtr =
   ## The TLS layer of `c`, recognised by its operation table.
