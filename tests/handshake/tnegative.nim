@@ -631,7 +631,54 @@ block:
   while turn(a, sink): discard
   check(a, alUnexpectedMessage, "33 empty application records")
 done()
-echo "PASS limits: change_cipher_spec records, empty records"
+# Key updates: 32 in a row, application data, 32 more; one we asked for
+# after them; then 33 in a row.
+proc keyUpdates(s: var Side; n: int): seq[byte] =
+  result = @[]
+  for k in 0 ..< n:
+    var rec = newSeq[byte](64)
+    let m = keyUpdate(s.c, false, bytesOf(rec), rec.len)
+    expect(m > 0, "a key update")
+    for j in 0 ..< m: result.add rec[j]
+cc = clientConfig()
+sc = serverConfig()
+start(addr cc, addr sc, "test.example")
+finish()
+expect(a.ready and b.ready, "handshake")
+block:
+  var sink: seq[byte] = @[]
+  var q = keyUpdates(b, 32)
+  expect(sendApp(b, q, @[7'u8], 100), "seal")
+  for x in keyUpdates(b, 32): q.add x
+  feed(a, q, 1 shl 30)
+  while turn(a, sink): discard
+  expect(a.failed < 0 and a.app == @[7'u8], "32 key updates, data, 32 more: " & $a.failed)
+  var ask = newSeq[byte](64)
+  let m = keyUpdate(a.c, true, bytesOf(ask), ask.len)
+  expect(m > 0, "a key update asked for")
+  var q2: seq[byte] = @[]
+  for j in 0 ..< m: q2.add ask[j]
+  feed(b, q2, 1 shl 30)
+  while turn(b, sink): discard
+  var reply = newSeq[byte](64)
+  let n = takeControl(b.c, bytesOf(reply), reply.len)
+  expect(n > 0, "the reply")
+  var q3: seq[byte] = @[]
+  for j in 0 ..< n: q3.add reply[j]
+  feed(a, q3, 1 shl 30)
+  while turn(a, sink): discard
+  expect(a.failed < 0, "the key update we asked for, after 32: " & $a.failed)
+done()
+start(addr cc, addr sc, "test.example")
+finish()
+block:
+  var q = keyUpdates(b, 33)
+  var sink: seq[byte] = @[]
+  feed(a, q, 1 shl 30)
+  while turn(a, sink): discard
+  check(a, alUnexpectedMessage, "33 key updates in a row")
+done()
+echo "PASS limits: change_cipher_spec records, empty records, key updates"
 
 # A CertificateRequest with a context during the handshake.
 proc withRequest(recs: var seq[Rec]) {.nimcall.} =

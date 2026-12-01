@@ -226,6 +226,7 @@ proc kOpen(r: Relay; d: DirectionPtr): int =
     if hasPartialHandshake(t.conn):                       # a handshake message cut by data (5.1)
       recordFailure(t.conn, alUnexpectedMessage)
       return InFail
+    appDataIn(t.conn)
     d.spans[0] = Span(off: d.off, len: d.fill - d.off)
     d.nspans = 1
     d.bytes = d.fill - d.off

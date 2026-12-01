@@ -477,6 +477,7 @@ proc kernelRecv(s: TlsStreamPtr; p: pointer; n: int; deadline: Deadline;
     if k > 0:
       if t == 23:
         if lockedState(s, hasPartialHandshake(s.conn)): return fail(s, TlsFailed - alUnexpectedMessage)   # a message cut (5.1)
+        appDataIn(s.conn)
         if not small: return k
         let m = min(n, k)
         copyMem(p, addr s.inb[0], m)

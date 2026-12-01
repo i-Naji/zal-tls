@@ -24,6 +24,10 @@ const
   KeyUpdateAfter* = 1'u64 shl 24       ## records per AES-GCM key before a key update
   MaxCcs = 4                           ## change_cipher_spec records tolerated
   MaxEmptyRecords = 32                 ## empty application records in a row tolerated
+  MaxKeyUpdatesInRow = 32
+    ## The peer's key updates tolerated with no application data from it
+    ## between them; a request of ours starts the count again. Each costs a
+    ## key derivation and setup, and a peer rolls its keys only as it sends.
   MaxEarlySkip = 1 shl 16              ## 0-RTT bytes skipped at least (tickets from elsewhere)
 
 proc skipLimit(c: TlsConn): int =
@@ -160,6 +164,7 @@ proc postHandshake(c: var TlsConn; typ: int; msg: Bytes; len: int): int =
     var requested = false
     result = parseKeyUpdate(msg, len, requested)
     if result != 0: return
+    if atomicFetchAdd(c.keyUpdateRun, 1, moRelaxed) >= MaxKeyUpdatesInRow: return alUnexpectedMessage
     c.rdSecret = nextTrafficSecret(hashOf(c.cs), c.rdSecret)
     if c.rdSecret.n == 0 or not install(c.rd, c.cs, c.rdSecret): return alInternalError
     c.keyChanged = true
@@ -170,6 +175,11 @@ proc postHandshake(c: var TlsConn; typ: int; msg: Bytes; len: int): int =
     if requested and not atomicLoad(c.wrClosed, moAcquire): atomicStore(c.replyOwed, true, moRelease)
   else:
     result = alUnexpectedMessage
+
+proc appDataIn*(c: var TlsConn) {.inline.} =
+  ## Application data from the peer arrived where `step` and
+  ## `openIncomingRecord` do not see it (kTLS): its key updates count anew.
+  if atomicLoad(c.keyUpdateRun, moRelaxed) != 0: atomicStore(c.keyUpdateRun, 0, moRelaxed)
 
 proc processMessages*(c: var TlsConn): int =
   ## Handle every complete message in the reassembly buffer.
@@ -323,6 +333,7 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
       if c.state != stateConnected: return fail(c, alUnexpectedMessage, outp, outCap, r)
       if len > 0:
         c.emptyRun = 0
+        appDataIn(c)
         r.off = off
         r.len = len
         return stAppData
@@ -379,6 +390,7 @@ proc keyUpdate*(c: var TlsConn; requestPeer: bool; outp: Bytes; outCap: int): in
   if c.wrSecret.n == 0 or not install(c.wr, c.cs, c.wrSecret): return 0
   c.keyUpdatesOut = c.keyUpdatesOut + 1
   atomicStore(c.replyOwed, false, moRelease)
+  if requestPeer: atomicStore(c.keyUpdateRun, 0, moRelaxed)   # its reply may come before any data
 
 proc rollWriteKey*(c: var TlsConn): bool =
   ## Our write secret moves on after a KeyUpdate someone else sealed (the
@@ -469,6 +481,7 @@ proc release*(c: var TlsConn) =
 proc openIncomingRecord*(c: var TlsConn; buf: Bytes; off, count: int;
                          typ, payloadOffset, payloadLen: var int): int {.inline.} =
   result = openRecord(c.rd, buf, off, count, typ, payloadOffset, payloadLen)
+  if result == 0 and typ == ctApplicationData and payloadLen > 0: appDataIn(c)
 
 proc hasPartialHandshake*(c: var TlsConn): bool {.inline.} =
   result = c.msg.len > 0

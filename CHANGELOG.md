@@ -47,6 +47,7 @@
 - `zal_tls/raw` exports `systemRoots`.
 - A server resumes a ClientHello that offers a ticket but no signature_algorithms; without a ticket it accepts, that hello still fails with missing_extension.
 - A client refuses with unsupported_extension an EncryptedExtensions or server certificate entry that carries an extension its ClientHello did not offer.
+- More than 32 KeyUpdates from the peer with no application data between them fail the connection with unexpected_message; a key update we ask for starts the count again.
 
 ### Moving from the old API
 

@@ -117,6 +117,8 @@ type
     keyUpdateEvery*: uint64            ## records per write key before our own key update (0: KeyUpdateAfter)
     keyUpdatesIn*, keyUpdatesOut*: int ## the peer's key updates taken, ours sent (write keys rolled)
     emptyRun*: int                     ## empty application records in a row
+    keyUpdateRun*: int                 ## the peer's key updates since its last application data
+                                       ## or our last request for one (atomic)
     alpnBuf*: array[256, byte]
     alpnLen*: int
     nameBuf*: array[256, byte]
