@@ -330,9 +330,12 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
         hsNow.earlySent = hsNow.earlySent + len
         if uint64(hsNow.earlySent) > uint64(hsNow.earlyMax): return fail(c, alUnexpectedMessage, outp, outCap, r)
         if len > 0:
+          c.emptyRun = 0
           r.off = off
           r.len = len
           return stEarlyData
+        c.emptyRun = c.emptyRun + 1
+        if c.emptyRun > MaxEmptyRecords: return fail(c, alUnexpectedMessage, outp, outCap, r)
         continue
       if c.state != stateConnected: return fail(c, alUnexpectedMessage, outp, outCap, r)
       if len > 0:
