@@ -26,8 +26,8 @@ discard runMain(main())
 a `Conn` you already have, accepted ones included. `examples/tlsecho.nim` is
 a server. `zal_tls/raw` has the stream, record layer, relay framer and kTLS
 underneath, and `zal_tls/engine` plugs the same TLS into `std/streamio` as
-its `TlsEngine`. On Windows `systemTrust()` lets the system's chain engine
-judge first.
+its `TlsEngine`, for clients only: it takes no server configuration. On
+Windows `systemTrust()` lets the system's chain engine judge first.
 
 Use the compiler pinned by zal-net and `--mm:atomicArc`. `-d:useMimalloc` is optional.
 See [usage](docs/usage.md). MIT license.

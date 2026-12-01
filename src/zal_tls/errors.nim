@@ -1,6 +1,7 @@
 ## TLS diagnostic descriptions. I/O retains its allocation-free integer result.
 import zal_net/errors as neterrors
 import zal_net/net/failure
+import zal_tls/wire/consts
 
 const
   TlsErrorBase* = -200_000
@@ -18,6 +19,10 @@ const
   TlsClosed* = TlsErrorBase - 5
     ## A send after shutdownWrite. Its own code: a broken pipe from the
     ## socket (-EPIPE) is a failure of the stream, this is not.
+  KtlsBusy* = -16
+    ## -EBUSY from `useKtls`: a write or a control record is still under
+    ## way, a reply is owed, or the stream is closed for writing. The stream
+    ## stays in user space.
 
 proc tlsAlert*(code: int): int =
   if code <= TlsFailed and code > TlsFailed - 256:
@@ -28,7 +33,8 @@ proc tlsAlert*(code: int): int =
 proc describe*(code: int): string =
   let alert = tlsAlert(code)
   if code <= TlsFailed and code > TlsFailed - 256:
-    return "TLS alert " & $alert
+    let name = alertName(alert)
+    return if name.len > 0: "TLS alert " & $alert & " (" & name & ")" else: "TLS alert " & $alert
   case code
   of TlsEof: result = "peer closed during TLS handshake"
   of TlsTruncated: result = "TLS transport ended without close_notify"

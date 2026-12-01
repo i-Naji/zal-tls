@@ -97,3 +97,31 @@ proc schemeOf*(code: int; s: var SigScheme): bool =
     if int(sig.code(x)) == code:
       s = x
       return true
+
+proc alertName*(alert: int): string =
+  ## The alert's name in RFC 8446, "" for a value it does not define.
+  case alert
+  of alCloseNotify: "close_notify"
+  of alUnexpectedMessage: "unexpected_message"
+  of alBadRecordMac: "bad_record_mac"
+  of alRecordOverflow: "record_overflow"
+  of alHandshakeFailure: "handshake_failure"
+  of alBadCertificate: "bad_certificate"
+  of alUnsupportedCertificate: "unsupported_certificate"
+  of alCertificateRevoked: "certificate_revoked"
+  of alCertificateExpired: "certificate_expired"
+  of alCertificateUnknown: "certificate_unknown"
+  of alIllegalParameter: "illegal_parameter"
+  of alUnknownCa: "unknown_ca"
+  of alDecodeError: "decode_error"
+  of alDecryptError: "decrypt_error"
+  of alProtocolVersion: "protocol_version"
+  of alInsufficientSecurity: "insufficient_security"
+  of alInternalError: "internal_error"
+  of alMissingExtension: "missing_extension"
+  of alUnsupportedExtension: "unsupported_extension"
+  of alUnrecognizedName: "unrecognized_name"
+  of alCertificateRequired: "certificate_required"
+  of alNoApplicationProtocol: "no_application_protocol"
+  of alEchRequired: "ech_required"
+  else: ""

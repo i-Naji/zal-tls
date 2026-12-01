@@ -35,30 +35,13 @@ proc skipLimit(c: TlsConn): int =
   if hs != nil: result = max(result, int(hs.earlySkipMax))
 
 proc reasonOf(alert: int; received: bool): string =
-  let what = case alert
-    of alCloseNotify: "close notify"
-    of alUnexpectedMessage: "unexpected message"
-    of alBadRecordMac: "bad record MAC"
-    of alRecordOverflow: "record overflow"
-    of alHandshakeFailure: "handshake failure"
-    of alBadCertificate: "bad certificate"
-    of alUnsupportedCertificate: "unsupported certificate"
-    of alCertificateExpired: "certificate expired or not yet valid"
-    of alCertificateUnknown: "certificate unknown"
-    of alIllegalParameter: "illegal parameter"
-    of alUnknownCa: "unknown certificate authority"
-    of alDecodeError: "decode error"
-    of alDecryptError: "decrypt error (bad signature or Finished)"
-    of alProtocolVersion: "protocol version"
-    of alInsufficientSecurity: "insufficient security"
-    of alInternalError: "internal error"
-    of alMissingExtension: "missing extension"
-    of alUnsupportedExtension: "unsupported extension"
-    of alUnrecognizedName: "unrecognized name"
-    of alNoApplicationProtocol: "no application protocol"
-    of alEchRequired: "ECH required (refused: see the retry configs)"
-    of alCertificateRequired: "certificate required"
-    else: "alert " & $alert
+  var what = alertName(alert)
+  if what.len == 0: what = "alert " & $alert
+  case alert
+  of alCertificateExpired: what.add " (or not yet valid)"
+  of alDecryptError: what.add " (bad signature or Finished)"
+  of alEchRequired: what.add " (refused: see the retry configs)"
+  else: discard
   result = if received: "peer sent: " & what else: what
 
 proc alertRecord(c: var TlsConn; level, desc: int; outp: Bytes; cap: int; plain = false): int =

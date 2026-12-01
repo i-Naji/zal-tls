@@ -22,7 +22,7 @@ import zal_tls/private/kernelkeys
 import zal_tls/private/streamlease
 import zal_tls/common
 import zal_tls/errors
-export TlsFailed, TlsEof, TlsTruncated, TlsEarlyNotSent, TlsEchRejected, TlsClosed, tlsAlert
+export TlsFailed, TlsEof, TlsTruncated, TlsEarlyNotSent, TlsEchRejected, TlsClosed, KtlsBusy, tlsAlert
 import zal_tls/private/core/[conn, client, server]
 
 import zal_tls/keys/schedule
@@ -789,13 +789,13 @@ proc close*(s: TlsStreamPtr) {.passive.} =
 proc useKtls*(s: TlsStreamPtr; rx = true): int =
   ## Hand the records to the kernel (Linux kTLS) after the handshake:
   ## sending at once, reading (with `rx`) from the next record boundary. 0,
-  ## or why not (KtlsUnavailable, -errno): the stream then goes on in user
-  ## space as before. A client of servers that send tickets right after the
-  ## handshake may prefer rx = false.
+  ## or why not (KtlsUnavailable, KtlsBusy, -errno): the stream then goes on
+  ## in user space as before. A client of servers that send tickets right
+  ## after the handshake may prefer rx = false.
   if s.customTransport: return NotSupported
   if s.ktx: return 0
   if not s.initialized or not lockedState(s, isReady(s.conn)) or failureCode(s) != 0: return TlsFailed - alInternalError
-  if writerActive(s) or s.ctlLen > 0 or lockedState(s, writeClosed(s.conn)) or lockedState(s, replyDue(s.conn)): return -16   # EBUSY
+  if writerActive(s) or s.ctlLen > 0 or lockedState(s, writeClosed(s.conn)) or lockedState(s, replyDue(s.conn)): return KtlsBusy
   var tx = default(Secret)
   var rxs = default(Secret)
   var txSeq = 0'u64
