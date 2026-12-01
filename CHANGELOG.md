@@ -45,6 +45,7 @@
 - `describe` names the alert, as in "TLS alert 42 (bad_certificate)", and `alertName` in `wire/consts` gives an alert's RFC 8446 name.
 - `useKtls` answers a busy stream with `KtlsBusy` (-16) instead of a bare number.
 - `zal_tls/raw` exports `systemRoots`.
+- A server resumes a ClientHello that offers a ticket but no signature_algorithms; without a ticket it accepts, that hello still fails with missing_extension.
 
 ### Moving from the old API
 

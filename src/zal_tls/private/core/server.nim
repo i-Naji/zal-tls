@@ -296,9 +296,10 @@ proc helloBody(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr;
   var state = default(SessionState)
   var k = -1
   if not has(v.extOrder, extKeyShare) or v.groups.len == 0: return alMissingExtension
-  if v.sigSchemes.len == 0: return alMissingExtension   # (shares outside supported_groups: the parser)
   let pa = choosePsk(c, cfg, v, msg, now, (if hs.hrr: hs.hrrSuite else: 0), o, state, k)
   if pa != 0: return pa
+  # signature_algorithms: for a certificate, so not when a ticket resumes (9.2).
+  if k < 0 and v.sigSchemes.len == 0: return alMissingExtension
   if k >= 0: s = state.suite
   # Groups: a share the client sent, in our order; else a HelloRetryRequest.
   var share = -1

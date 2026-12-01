@@ -469,4 +469,53 @@ run(a, b, ab, ba, 1 shl 20)
 expect(b.failed == alDecryptError, "a 48-byte binder for a SHA-256 ticket: " & $b.failed)
 done()
 echo "PASS a binder of the wrong length refused"
+
+# 16. signature_algorithms is needed only for a certificate (9.2): a hello
+#     whose ticket resumes may leave it out; one whose ticket does not
+#     resume still fails with missing_extension.
+proc noSigBuilder(ctx: nil pointer; p: ptr HelloParams; w: var Writer): bool {.nimcall.} =
+  ## Our ClientHello with signature_algorithms renamed to an unknown type.
+  let cfgp = p.cfg
+  if cfgp == nil: return false
+  let start = w.pos
+  writeDefaultHello(w, cfgp, p)
+  if not w.ok: return false
+  var r = initReader(w.p, start + 4 + 2 + 32, w.pos - start - 38)
+  discard vec8(r)
+  discard vec16(r)
+  discard vec8(r)
+  var exts = vec16(r)
+  while not exts.atEnd:
+    let at = exts.pos
+    let typ = u16(exts)
+    discard vec16(exts)
+    if typ == extSignatureAlgorithms:
+      w.p[at] = 0x77
+      w.p[at + 1] = 0x77
+  result = exts.ok
+var cNoSig = clientConfig()
+cNoSig.earlyData = false
+cNoSig.builder = HelloBuilder(build: noSigBuilder, ctx: nil)
+start(addr ccNoEarly, addr sc)
+run(a, b, ab, ba, 1 shl 20)                      # fresh tickets
+done()
+start(addr cNoSig, addr sc)
+run(a, b, ab, ba, 1 shl 20)
+expect(a.ready and b.ready and a.c.resumed and b.c.resumed,
+       "a resumed hello without signature_algorithms: " & $b.failed)
+done()
+block:
+  var tk16 = default(SessionTicket)
+  let tf = sessions.take
+  let pf = sessions.put
+  expect(tf != nil and pf != nil and tf(addr store, "test.example", unixMs(), tk16), "a ticket")
+  var other = default(SessionTicket)
+  while tf(addr store, "test.example", unixMs(), other): discard   # only this one left
+  tk16.ticket[tk16.ticket.len div 2] = tk16.ticket[tk16.ticket.len div 2] xor 1
+  pf(addr store, addr tk16)
+start(addr cNoSig, addr sc)
+run(a, b, ab, ba, 1 shl 20)
+expect(b.failed == alMissingExtension, "a ticket that does not open, no signature_algorithms: " & $b.failed)
+done()
+echo "PASS signature_algorithms needed only without a resumed ticket"
 release(ck)
