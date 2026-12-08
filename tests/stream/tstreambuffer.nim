@@ -87,7 +87,7 @@ proc receive(recordSize, readSize, fragment: int; timeout: bool; total: int) {.p
     assert count > 0 and received + count <= payload.len
     for i in 0..<count: assert buffer[i] == payload[received + i]
     received += count
-  let elapsed = int64(monoNow()) - int64(started)
+  let elapsed {.used.} = int64(monoNow()) - int64(started)
   assert received == payload.len and timedOut == timeout
   assert peer.offset == peer.outgoing.len
   when defined(tlsBufferBench):

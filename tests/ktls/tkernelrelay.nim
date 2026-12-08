@@ -86,7 +86,7 @@ proc main() {.passive.} =
   when Prefix > 0:
     var first = [0'u8]
     assert recvInto(addr tls, first, afterMs(10000)) == 1 and first[0] == pattern(0)
-  let installed = useKtls(addr tls)
+  let installed {.used.} = useKtls(addr tls)
   when not defined(linux):
     let refused = relayKernel(addr forwardingPlain, addr tls, afterMs(10000))
     assert refused.toTls.error == KtlsUnavailable

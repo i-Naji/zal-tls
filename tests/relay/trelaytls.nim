@@ -453,7 +453,7 @@ proc main() {.passive.} =
    gKernel = mode >= 2
    gRequest = mode == 1 or mode == 3
    let every = if mode == 1 or mode == 3: 50'u64 else: 0'u64
-   let before = gKernelUsed
+   let before {.used.} = gKernelUsed
    block:
     gKuEvery = every
     # A TLS client through the terminator to the echo server.
