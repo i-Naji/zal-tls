@@ -284,7 +284,6 @@ proc decodeInner*(encoded: Bytes; encLen: int; outer: Bytes; outerLen: int; inne
   let suitesAt = r.pos
   var su = vec16(r)
   skip(su, su.left)
-  let compAt = r.pos
   var co = vec8(r)
   skip(co, co.left)
   let extsAt = r.pos
