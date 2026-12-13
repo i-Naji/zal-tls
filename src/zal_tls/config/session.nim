@@ -189,7 +189,7 @@ proc takeFrom(s: var MemoryStore; serverName: string; nowMs: int64; t: var Sessi
        (best < 0 or s.tickets[j].issuedMs >= s.tickets[best].issuedMs):   # a tie: the last stored
       best = j
   if best >= 0:
-    t = s.tickets[best]
+    t = move(s.tickets[best])
     dropAt(s, best)
     result = true
   release(s.lock)

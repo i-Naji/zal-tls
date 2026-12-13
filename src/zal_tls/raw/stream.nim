@@ -619,12 +619,19 @@ template kernelPrepareInline(s: TlsStreamPtr; upcoming: int; deadline: Deadline;
   ## enters the cold KeyUpdate operation; ordinary payload creates no frame.
   block:
     outcome = 0
-    var due = lockedState(s, replyDue(s.conn))
+    var due = false
+    var interval = 0'u64
+    var cs = suiteAes128Gcm
+    lockState(s)
+    due = replyDue(s.conn)
+    interval = keyUpdateInterval(s.conn)
+    cs = suite(s.conn)
+    unlockState(s)
     s.kSent = s.kSent + upcoming
-    if not due and (lockedState(s, keyUpdateInterval(s.conn)) > 0 or s.kSent >= KtlsCheckBytes):
+    if not due and (interval > 0 or s.kSent >= KtlsCheckBytes):
       s.kSent = 0
-      let limit = if lockedState(s, keyUpdateInterval(s.conn)) > 0: lockedState(s, keyUpdateInterval(s.conn)) else: KeyUpdateAfter
-      let sq = ktlsTxSeq(nativeHandle(s.tcp), lockedState(s, suite(s.conn)))
+      let limit = if interval > 0: interval else: KeyUpdateAfter
+      let sq = ktlsTxSeq(nativeHandle(s.tcp), cs)
       if sq < 0:
         outcome = int(sq)       # cannot safely decide key lifetime without it
       else:

@@ -99,6 +99,7 @@ proc choosePsk(c: TlsConnPtr; cfg: ServerConfigPtr; v: HelloView; msg: Bytes; no
   if result != 0: return
   let opener = cfg.ticketer.open
   if opener == nil or not has(v.pskModes, 1): return          # psk_dhe_ke only
+  let expectedScope = scopeOf(c, cfg)
   for i in 0 ..< min(o.identityAt.len, MaxPskTried):
     var got = default(SessionState)
     if opener(cfg.ticketer.ctx, at(msg, o.identityAt[i]), o.identityLen[i], got) and
@@ -107,7 +108,7 @@ proc choosePsk(c: TlsConnPtr; cfg: ServerConfigPtr; v: HelloView; msg: Bytes; no
        now < got.issuedMs + int64(got.lifetime) * 1000 and
        (cfg.resumeWithin == 0 or now - got.authMs < int64(cfg.resumeWithin) * 1000) and
        (cfg.clientAuth != caRequire or got.clientLeaf.len > 0) and   # a required identity comes along
-       got.scope == scopeOf(c, cfg) and identityGood(cfg, got, v.serverName, now):
+       got.scope == expectedScope and identityGood(cfg, got, v.serverName, now):
       if o.binderLen[i] != digestLen(hashOf(got.suite)):
         wipe(got.psk)
         return alDecryptError                    # this PSK's binder cannot be right (4.2.11)
