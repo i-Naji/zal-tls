@@ -205,6 +205,10 @@ proc openEch(hs: HandshakeStatePtr; cfg: ServerConfigPtr; msg: Bytes; len: int; 
                   bytesOf(encoded), encoded.len, n)
     if not opened: result = alDecryptError       # the second hello must open
   else:
+    if ev.encLen == 0 and not hs.hrr:
+      wipeBytes(addr aad[0], aad.len)
+      wipeBytes(addr encoded[0], encoded.len)
+      return alIllegalParameter                  # empty enc is only valid in ClientHello2 (RFC 9849 7.1)
     if ev.kdf == EchKdfSha256 and ev.aead == EchAeadAes128Gcm and ev.encLen == HpkeEncLen:
       for k in 0 ..< cfg.echKeys.len:
         if not opened and echConfigIdOf(cfg.echKeys[k]) == ev.configId:
@@ -230,7 +234,7 @@ proc openEch(hs: HandshakeStatePtr; cfg: ServerConfigPtr; msg: Bytes; len: int; 
   var mark = default(EchExtView)
   if iv.echLen == 0 or parseEchExtension(bytesOf(inner), iv.echAt, iv.echLen, mark) != 0 or mark.outer:
     return alIllegalParameter                    # the inner hello carries its mark
-  if iv.versions.len == 0: return alIllegalParameter
+  if iv.versions.len == 0 or iv.legacyVersion != Tls12: return alIllegalParameter
   for x in iv.versions:
     if x < Tls13: return alIllegalParameter      # and offers TLS 1.3 alone (RFC 9849 7.1)
   hs.echSrvAccepted = true
@@ -247,6 +251,8 @@ proc sendRetry(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr; v: va
   hs.hrrGroup = groupCode(g)
   setSuite(c, hs, s)
   copyMem(addr hs.clientRandom[0], addr msg[v.randomAt], 32)   # (the ECH confirmation's)
+  hs.sessionIdLen = v.sessionIdLen
+  if v.sessionIdLen > 0: copyMem(addr hs.sessionId[0], addr msg[v.sessionIdAt], v.sessionIdLen)
   addTranscript(hs, msg, len)
   restartTranscript(hs)
   hs.cookie.len = 0
@@ -311,15 +317,24 @@ proc helloBody(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr;
           share = i
           g = x
   if hs.hrr:
-    # The second ClientHello: the cookie echoed, one share for our group, the same suite.
+    # The second ClientHello: the cookie echoed, same random/session_id, one share for our group, the same suite.
+    var sameSid = v.sessionIdLen == hs.sessionIdLen
+    if sameSid and v.sessionIdLen > 0:
+      sameSid = ctEqual(addr msg[v.sessionIdAt], ptrOf(hs.sessionId), v.sessionIdLen)
     if v.cookieLen != hs.cookie.len or
        not ctEqual(addr msg[v.cookieAt], base(hs.cookie), hs.cookie.len) or
+       not ctEqual(addr msg[v.randomAt], ptrOf(hs.clientRandom), 32) or
+       not sameSid or
        v.shareGroups.len != 1 or v.shareGroups[0] != hs.hrrGroup or code(s) != hs.hrrSuite or
        v.hasEarlyData:                          # no early data after a retry (4.1.2)
       wipe(state.psk)
       return alIllegalParameter
   elif share < 0:
-    wipe(state.psk)                              # checked in the second hello
+    if k >= 0 and not binderOk(hs, state, msg, o, k):
+      wipe(state.psk)
+      return alDecryptError                      # RFC 8446 4.2.11.2: verify binder before acting on PSK
+    if k >= 0: hs.earlySkipMax = state.maxEarlyData
+    wipe(state.psk)                              # checked again in the second hello
     hs.skipEarly = v.hasEarlyData                # 0-RTT after it: skipped until the second hello
     for x in cfg.groups:
       if has(v.groups, groupCode(x)): return sendRetry(c, hs, cfg, v, msg, len, s, x)
@@ -357,6 +372,7 @@ proc helloBody(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr;
         for b in cfg.alpn:
           if a == b: alpn = a
     if alpn.len == 0: return alNoApplicationProtocol
+  if wire != nil and wire.quic and alpn.len == 0: return alNoApplicationProtocol
   setAlpn(c, alpn)
   setName(c, v.serverName)
   copyMem(addr hs.clientRandom[0], addr msg[v.randomAt], 32)
@@ -550,14 +566,15 @@ proc issueTickets(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr): i
       result = alInternalError
       break
   wipe(state.psk)
-  if result == 0 and not flushStage(c, hs, true): result = alInternalError
+  if result == 0 and hs.stage.len > 0 and not flushStage(c, hs, true): result = alInternalError
 
 proc onClientCertificate(c: TlsConnPtr; hs: HandshakeStatePtr; cfg: ServerConfigPtr;
                          msg: Bytes; len: int): int =
   ## The client's chain (4.4.2): none (required: certificate_required), or
   ## verified; a bad one fails even when only requested.
   var certs: seq[seq[byte]] = @[]
-  result = parseCertificate(msg, len, certs)
+  var noClientExts: seq[int] = @[]
+  result = parseCertificate(msg, len, certs, addr noClientExts)
   if result != 0: return
   if certs.len == 0:
     if cfg.clientAuth == caRequire: return alCertificateRequired

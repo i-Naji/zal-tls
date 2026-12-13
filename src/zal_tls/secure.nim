@@ -116,29 +116,33 @@ template handshakeOn(connection: var netconn.Conn; s: SecuredPtr;
   ## (`under`), over the socket otherwise (`socket`), and the new layer is
   ## installed whatever the handshake said.
   block:
-    var belowOps: nil StreamOpsPtr = nil
-    let below = takeLayer(connection, belowOps, s.innerRelease)
     var code = 0
-    var tcp = default(rawtcp.TcpStream)
-    var adopted = true
-    if below != nil and belowOps != nil:
-      s.inner = below
-      let under {.inject.} = unsafeBorrowStream(below, belowOps)
-      code = overLayer
-    else:
-      var fd = releaseDescriptor(connection)
-      adopted = adoptTcp(addr tcp, fd, 0)
-      if adopted:
-        let socket {.inject.} = addr tcp
-        code = overSocket
-    if adopted:
-      code = finish(s, connection, code)
-      # A handshake refused before it began (a cancelled token) never took
-      # the socket. Close it here, after `finish` told the token about it.
-      if tcp.isOpen: close(addr tcp)
-    else:
+    if connection.buffered != 0:
       releaseLayer(s)
-      code = neterrors.ResourceClosed
+      code = neterrors.InvalidInput
+    else:
+      var belowOps: nil StreamOpsPtr = nil
+      let below = takeLayer(connection, belowOps, s.innerRelease)
+      var tcp = default(rawtcp.TcpStream)
+      var adopted = true
+      if below != nil and belowOps != nil:
+        s.inner = below
+        let under {.inject.} = unsafeBorrowStream(below, belowOps)
+        code = overLayer
+      else:
+        var fd = releaseDescriptor(connection)
+        adopted = adoptTcp(addr tcp, fd, 0)
+        if adopted:
+          let socket {.inject.} = addr tcp
+          code = overSocket
+      if adopted:
+        code = finish(s, connection, code)
+        # A handshake refused before it began (a cancelled token) never took
+        # the socket. Close it here, after `finish` told the token about it.
+        if tcp.isOpen: close(addr tcp)
+      else:
+        releaseLayer(s)
+        code = neterrors.ResourceClosed
     code
 
 proc trySecure*(connection: var netconn.Conn; config: ClientConfigRef; serverName: string;

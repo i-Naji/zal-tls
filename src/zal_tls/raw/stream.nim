@@ -658,7 +658,7 @@ proc sendFrom*(s: TlsStreamPtr; data: openArray[byte]; deadline = never;
   if expired(deadline): return IoTimedOut
   # A free writer is one compare and swap; only a busy one parks.
   if not tryTakeWriter(addr s.writer) and not takeWriter(addr s.writer, deadline, stop):
-    return (if cancelled(stop): ECancelled else: IoTimedOut)
+    return (if cancelled(stop) or stopping(): ECancelled else: IoTimedOut)
   if s.ktx:
     if lockedState(s, writeClosed(s.conn)):
       giveWriter(s)
@@ -795,17 +795,25 @@ proc useKtls*(s: TlsStreamPtr; rx = true): int =
   ## after the handshake may prefer rx = false.
   if s.customTransport: return NotSupported
   if s.ktx: return 0
-  if not s.initialized or not lockedState(s, isReady(s.conn)) or failureCode(s) != 0: return TlsFailed - alInternalError
-  if writerActive(s) or s.ctlLen > 0 or lockedState(s, writeClosed(s.conn)) or lockedState(s, replyDue(s.conn)): return KtlsBusy
+  if not s.initialized or failureCode(s) != 0: return TlsFailed - alInternalError
+  if writerActive(s) or flushPending(s): return KtlsBusy
   var tx = default(Secret)
   var rxs = default(Secret)
   var txSeq = 0'u64
   var rxSeq = 0'u64
-  if not lockedState(s, exportSecrets(s.conn, tx, rxs, txSeq, rxSeq)): return TlsFailed - alInternalError
+  var cs = suiteAes128Gcm
+  var prepErr = 0
+  lockState(s)
+  if not isReady(s.conn): prepErr = TlsFailed - alInternalError
+  elif s.ctlLen > 0 or writeClosed(s.conn) or replyDue(s.conn): prepErr = KtlsBusy
+  elif not exportSecrets(s.conn, tx, rxs, txSeq, rxSeq): prepErr = TlsFailed - alInternalError
+  else: cs = suite(s.conn)
+  unlockState(s)
+  if prepErr != 0: return prepErr
   wipe(rxs)
   result = ktlsAttach(nativeHandle(s.tcp))
   if result == -17: result = 0   # EEXIST: an earlier attempt failed at the keys
-  if result == 0: result = ktlsKeys(nativeHandle(s.tcp), true, lockedState(s, suite(s.conn)), tx, txSeq)
+  if result == 0: result = ktlsKeys(nativeHandle(s.tcp), true, cs, tx, txSeq)
   wipe(tx)
   if result != 0: return
   s.ktx = true

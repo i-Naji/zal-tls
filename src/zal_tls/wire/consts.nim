@@ -60,6 +60,7 @@ const
   alProtocolVersion* = 70
   alInsufficientSecurity* = 71
   alInternalError* = 80
+  alUserCanceled* = 90
   alMissingExtension* = 109
   alUnsupportedExtension* = 110
   alUnrecognizedName* = 112
@@ -120,6 +121,7 @@ proc alertName*(alert: int): string =
   of alProtocolVersion: "protocol_version"
   of alInsufficientSecurity: "insufficient_security"
   of alInternalError: "internal_error"
+  of alUserCanceled: "user_canceled"
   of alMissingExtension: "missing_extension"
   of alUnsupportedExtension: "unsupported_extension"
   of alUnrecognizedName: "unrecognized_name"

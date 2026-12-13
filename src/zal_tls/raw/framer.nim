@@ -127,20 +127,24 @@ proc tlsOpen(r: Relay; d: DirectionPtr): int =
         d.bytes = d.bytes + len
       else:
         t.emptyRun = t.emptyRun + 1
-        if t.emptyRun > MaxEmptyRecords: return InFail
+        if t.emptyRun > MaxEmptyRecords:
+          recordFailure(t.conn, alUnexpectedMessage)
+          return InFail
     of ctHandshake:
       let h = handshakeRecord(t.conn, at(b, off), len)
       if h != 0:
         recordFailure(t.conn, h)
         return InFail
     of ctAlert:
-      if len != 2: return InFail
+      if len != 2:
+        recordFailure(t.conn, alDecodeError)
+        return InFail
       let desc = int(b[off + 1])
       if desc == alCloseNotify:
         t.peerClosed = true
         return (if d.nspans > 0: d.nspans else: InEof)
-      if desc != 90:                           # user_canceled: close_notify follows
-        recordFailure(t.conn, desc)
+      if desc != alUserCanceled:               # user_canceled: close_notify follows
+        recordFailure(t.conn, desc, true)
         return InFail
     else:
       return InFail
@@ -157,9 +161,11 @@ proc tlsSeal(r: Relay; d: DirectionPtr): bool =
   ## place into one region (a record shorter than the source's, padding
   ## gone, is moved down to close the gap).
   let t = sinkTraffic(d)
+  let needCtl = replyDue(t.conn) or keyUpdateDue(t.conn)
   var n = takeControl(t.conn, at(ptrOf(d.pre), d.preLen), PreCap - d.preLen)
   if n == 0 and keyUpdateDue(t.conn):
     n = keyUpdate(t.conn, false, at(ptrOf(d.pre), d.preLen), PreCap - d.preLen)
+  if needCtl and n == 0: return false
   d.preLen = d.preLen + n
   let b = bufOf(d)
   for i in 0 ..< d.nspans:
@@ -297,8 +303,10 @@ proc kSeal(r: Relay; d: DirectionPtr): bool =
     t.kSent = 0
     let limit = if keyUpdateInterval(t.conn) > 0: keyUpdateInterval(t.conn) else: KeyUpdateAfter
     let sq = ktlsTxSeq(d.dst, suite(t.conn))
-    due = sq >= 0 and uint64(sq) >= limit
-  if due and d.preLen + 7 <= PreCap:
+    if sq < 0: return false
+    due = uint64(sq) >= limit
+  if due:
+    if d.preLen + 7 > PreCap: return false
     for x in [22'u8, 5, 24, 0, 0, 1, 0]:          # [type, length, KeyUpdate(update_not_requested)]
       d.pre[d.preLen] = x
       d.preLen = d.preLen + 1
@@ -389,9 +397,15 @@ proc ktlsHandover*(d: DirectionPtr; t: TlsTrafficPtr): int =
     case typ
     of ctApplicationData:
       if len > 0:
+        t.emptyRun = 0
         d.spans[d.nspans] = Span(off: off, len: len)
         d.nspans = d.nspans + 1
         d.bytes = d.bytes + len
+      else:
+        t.emptyRun = t.emptyRun + 1
+        if t.emptyRun > MaxEmptyRecords:
+          recordFailure(t.conn, alUnexpectedMessage)
+          return HandoverFailed
     of ctHandshake:
       let h = handshakeRecord(t.conn, at(b, off), len)
       if h != 0:

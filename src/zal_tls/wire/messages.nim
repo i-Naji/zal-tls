@@ -398,7 +398,9 @@ proc parseEncryptedExtensions*(msg: Bytes; len: int;
     of extEarlyData:
       if data.left != 0: return alDecodeError
       early = true
-    of extKeyShare, extSupportedVersions, extPreSharedKey, extSignatureAlgorithms, extCookie:
+    of extKeyShare, extSupportedVersions, extPreSharedKey, extSignatureAlgorithms, extCookie,
+       extPskKeyExchangeModes, extSignatureAlgorithmsCert, extCertificateAuthorities,
+       extStatusRequest, extSignedCertificateTimestamp, extEchOuterExtensions:
       return alIllegalParameter                             # not allowed here (4.2)
     else:
       skip(data, data.left)
@@ -478,12 +480,13 @@ proc parseCertificate*(msg: Bytes; len: int; chain: var seq[seq[byte]];
     var der = vec24(list)
     var exts = vec16(list)
     if der.left == 0 or not list.ok: return alDecodeError
-    if allowed != nil:
-      while not exts.atEnd:
-        let typ = u16(exts)
-        discard vec16(exts)
-        if not exts.ok: return alDecodeError
-        if not listed(allowed[], typ): return alUnsupportedExtension
+    var seenExt = default(TypeSet)
+    while not exts.atEnd:
+      let typ = u16(exts)
+      discard vec16(exts)
+      if not exts.ok: return alDecodeError
+      if testAndSet(seenExt, typ): return alIllegalParameter
+      if allowed != nil and not listed(allowed[], typ): return alUnsupportedExtension
     var c = newSeq[byte](der.left)
     copyMem(addr c[0], der.here, der.left)
     chain.add c
@@ -651,6 +654,7 @@ proc parseNewSessionTicket*(msg: Bytes; len: int; t: var TicketView): int =
   while not exts.atEnd:
     let typ = u16(exts)
     var data = vec16(exts)
+    if not exts.ok: return alDecodeError
     if testAndSet(seenExt, typ): return alIllegalParameter
     if typ == extEarlyData: t.maxEarlyData = u32(data)
     else: skip(data, data.left)

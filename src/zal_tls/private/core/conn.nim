@@ -80,7 +80,7 @@ proc fail(c: var TlsConn; alert: int; outp: Bytes; outCap: int;
     if not install(c.wr, c.cs, hsf.sched.cHs):
       # Never emit an alert using stale early-data keys after key setup failed.
       c.state = stateFailed
-      c.wrClosed = true
+      atomicStore(c.wrClosed, true, moRelease)
       c.failAlert = alInternalError
       r.alert = alInternalError
       r.reason = reasonOf(alInternalError, false)
@@ -89,7 +89,7 @@ proc fail(c: var TlsConn; alert: int; outp: Bytes; outCap: int;
       return stFailed
   c.state = stateFailed
   r.outLen = alertRecord(c, 2, alert, outp, outCap, plain)
-  c.wrClosed = true
+  atomicStore(c.wrClosed, true, moRelease)
   freeHandshake(c)
   result = stFailed
 
@@ -243,10 +243,10 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
     var len = 0
     let hsNow = c.hs
     if ct == ctChangeCipherSpec:
-      # Dropped during the handshake (RFC 8446 5): one byte, 0x01.
+      # Dropped during the handshake (RFC 8446 5): one byte, 0x01; never mid-message (5.1).
       c.ccsSeen = c.ccsSeen + 1
       if c.state == stateConnected or c.state == csStart or c.state == ssStart or
-         n != RecordHeaderLen + 1 or inp[pos + RecordHeaderLen] != 1 or c.ccsSeen > MaxCcs:
+         c.msg.len > 0 or n != RecordHeaderLen + 1 or inp[pos + RecordHeaderLen] != 1 or c.ccsSeen > MaxCcs:
         r.consumed = pos
         return fail(c, alUnexpectedMessage, outp, outCap, r)
       pos = pos + n
@@ -320,7 +320,7 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
         c.rdClosed = true
         freeHandshake(c)
         return (if c.wrClosed: stClosed else: stPeerClosed)
-      if desc != 90:                                   # user_canceled: close_notify follows
+      if desc != alUserCanceled:                       # user_canceled: close_notify follows
         return failedByPeer(c, desc, r)
     of ctApplicationData:
       if c.state == ssWaitEoed and hsNow != nil:
@@ -356,7 +356,7 @@ proc sealApp*(c: var TlsConn; buf: Bytes; off, len: int): int =
   ## (see `sealRecord`); 0 before the handshake is complete, after `close`,
   ## or for more than 16384 bytes. Call `takeControl` first: a key update
   ## the peer asked for must go out before the next record.
-  if c.state != stateConnected or not c.appWrite or c.wrClosed or len > MaxPlaintext: return 0
+  if c.state != stateConnected or not c.appWrite or atomicLoad(c.wrClosed, moAcquire) or len > MaxPlaintext: return 0
   result = sealRecord(c.wr, buf, off, len, ctApplicationData, 0)
 
 proc sealEarly*(c: var TlsConn; buf: Bytes; off, len: int): int =
@@ -386,7 +386,7 @@ proc handshakeRecord*(c: var TlsConn; p: Bytes; n: int): int =
 proc keyUpdate*(c: var TlsConn; requestPeer: bool; outp: Bytes; outCap: int): int =
   ## A KeyUpdate record at outp (then new write keys); 0 when not connected.
   ## It also answers a key update the peer asked for.
-  if c.state != stateConnected or c.wrClosed or outCap < 32: return 0
+  if c.state != stateConnected or atomicLoad(c.wrClosed, moAcquire) or outCap < 32: return 0
   var w = initWriter(outp, RecordHeaderLen, outCap - RecordHeaderLen)
   writeKeyUpdate(w, requestPeer)
   result = sealRecord(c.wr, outp, 0, w.pos - RecordHeaderLen, ctHandshake, 0)
@@ -418,7 +418,7 @@ proc replyDue*(c: var TlsConn): bool =
 
 proc close*(c: var TlsConn; outp: Bytes; outCap: int): int =
   ## A close_notify record at outp; nothing more may be sent after it.
-  if c.wrClosed or c.state == stateFailed: return 0
+  if atomicLoad(c.wrClosed, moAcquire) or c.state == stateFailed: return 0
   result = alertRecord(c, 1, alCloseNotify, outp, outCap)
   if result > 0: atomicStore(c.wrClosed, true, moRelease)
 
@@ -445,7 +445,7 @@ proc peerLeafDer*(c: var TlsConn): seq[byte] =
 proc exportKeyingMaterial*(c: var TlsConn; label: string; context: Bytes;
                            ctxLen: int; outp: Bytes; outLen: int): bool =
   ## RFC 8446 7.5 (TLS-Exporter).
-  if c.state != stateConnected: return false
+  if c.state != stateConnected or ctxLen < 0 or outLen < 0: return false
   let alg = hashOf(c.cs)
   var e = default(array[48, byte])
   var h = default(Hash)
@@ -454,9 +454,9 @@ proc exportKeyingMaterial*(c: var TlsConn; label: string; context: Bytes;
   var s = deriveSecret(alg, c.exporter, label, ptrOf(e))
   var hc = default(array[48, byte])
   init(h, alg)
-  discard update(h, context, ctxLen)
+  let updated = update(h, context, ctxLen)
   final(h, ptrOf(hc))
-  result = s.n != 0 and expandLabel(alg, s, "exporter", ptrOf(hc), digestLen(alg), outp, outLen)
+  result = updated and s.n != 0 and expandLabel(alg, s, "exporter", ptrOf(hc), digestLen(alg), outp, outLen)
   wipe(s)
 
 proc exportSecrets*(c: TlsConn; txSecret, rxSecret: var Secret; txSeq, rxSeq: var uint64): bool =

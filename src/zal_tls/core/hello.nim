@@ -30,10 +30,12 @@ proc readClientHello*(inp: Bytes; inLen: int; v: var HelloView; recLen: var int;
       let mlen = (int(inp[6]) shl 16) or (int(inp[7]) shl 8) or int(inp[8])
       if mlen + 4 > MaxHelloLen: return -alDecodeError
       if mlen + 4 == payLen:
-        let a = parseClientHello(at(inp, 5), payLen, v)
-        if a != 0: return -a
         msg = newSeq[byte](payLen)
         copyMem(addr msg[0], addr inp[5], payLen)
+        let a = parseClientHello(bytesOf(msg), msg.len, v)
+        if a != 0:
+          msg = @[]
+          return -a
         recLen = n
         return n
       if mlen + 4 < payLen: return -alUnexpectedMessage   # nothing may follow it yet
@@ -45,8 +47,10 @@ proc readClientHello*(inp: Bytes; inLen: int; v: var HelloView; recLen: var int;
       if mlen + 4 > MaxHelloLen: return -alDecodeError
       if gathered.len > mlen + 4: return -alUnexpectedMessage
       if gathered.len == mlen + 4:
-        let a = parseClientHello(bytesOf(gathered), gathered.len, v)
-        if a != 0: return -a
-        msg = gathered
+        msg = move(gathered)
+        let a = parseClientHello(bytesOf(msg), msg.len, v)
+        if a != 0:
+          msg = @[]
+          return -a
         recLen = pos
         return pos

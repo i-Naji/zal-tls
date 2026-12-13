@@ -696,7 +696,7 @@ proc onEncryptedExtensions(c: TlsConnPtr; hs: HandshakeStatePtr; msg: Bytes; len
     c.earlyRejected = true                       # skipped by the server: send it again later ...
     c.earlyAlpnChanged = not earlyAlpnIs(hs, alpn)   # ... unless for another protocol (4.2.10)
     c.earlyWrite = false
-    if not installTraffic(c, false, levelHandshake, c.cs, hs.sched.cHs): return alInternalError
+    if not quicMode(c) and not installTraffic(c, false, levelHandshake, c.cs, hs.sched.cHs): return alInternalError
   setAlpn(c, alpn)
   addTranscript(hs, msg, len)
   c.state = if hs.pskAccepted: csWaitFinished else: csWaitCertCr   # no certificate when resumed
@@ -892,6 +892,8 @@ proc initClient*(c: var TlsConn; cfg: ClientConfigPtr; serverName: string): bool
   if cfg.suites.len == 0 or cfg.groups.len == 0 or cfg.sigSchemes.len == 0 or
      serverName.len == 0 or serverName.len > 255:
     return false
+  for ch in serverName:
+    if ch == '\0': return false
   for a in cfg.alpn:
     if a.len == 0 or a.len > 255: return false
   for a in cfg.echOuterAlpn:
