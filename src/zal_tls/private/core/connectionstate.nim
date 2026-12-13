@@ -65,6 +65,7 @@ type
     clientScheme*: SigScheme           ## ... and its CertificateVerify's scheme
     skipEarly*: bool                   ## server: 0-RTT data was offered and is being skipped
     earlySkipped*: int                 ## ... bytes of it so far
+    earlySkipCount*: int               ## ... records skipped so far
     psk*: Secret                       ## the PSK offered (client) or accepted (server)
     pskSuite*: Suite                   ## ... the ticket's suite
     pskIssuedMs*: int64                ## client: the ticket's arrival, for its age

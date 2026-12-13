@@ -251,17 +251,24 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
         return fail(c, alUnexpectedMessage, outp, outCap, r)
       pos = pos + n
       continue
-    elif hsNow != nil and hsNow.skipEarly and ct == ctApplicationData and
-         (not c.rd.live or openRecord(c.rd, inp, pos, n, typ, off, len) != 0):
-      # 0-RTT data we did not accept (4.2.10): skipped, as much as our
-      # tickets let a client send (counted as plaintext: at least a
-      # record's overhead less), and at least MaxEarlySkip.
-      hsNow.earlySkipped = hsNow.earlySkipped + max(0, n - RecordHeaderLen - 1 - AeadTagLen)
-      if hsNow.earlySkipped > skipLimit(c):
+    elif hsNow != nil and hsNow.skipEarly and ct == ctApplicationData:
+      let openAlert = if c.rd.live: openRecord(c.rd, inp, pos, n, typ, off, len) else: alBadRecordMac
+      if openAlert == 0:
+        hsNow.skipEarly = false                  # opened: the client's own records now
+      elif openAlert == alBadRecordMac:
+        # 0-RTT data we did not accept (4.2.10): skipped, bounded by bytes
+        # and record count so tiny bogus records cannot spin the handshake.
+        let lim = skipLimit(c)
+        hsNow.earlySkipped = hsNow.earlySkipped + max(1, n - RecordHeaderLen - 1 - AeadTagLen)
+        hsNow.earlySkipCount = hsNow.earlySkipCount + 1
+        if hsNow.earlySkipped > lim or hsNow.earlySkipCount > max(64, lim div 256):
+          r.consumed = pos
+          return fail(c, alBadRecordMac, outp, outCap, r)
+        pos = pos + n
+        continue
+      else:
         r.consumed = pos
-        return fail(c, alBadRecordMac, outp, outCap, r)
-      pos = pos + n
-      continue
+        return fail(c, openAlert, outp, outCap, r)
     elif c.rd.live and ct == ctAlert and
          (c.state == ssWaitFinished or c.state == ssWaitEoed or c.state == ssWaitClientCert) and
          n == RecordHeaderLen + 2:
@@ -270,9 +277,7 @@ proc step*(c: var TlsConn; inp: Bytes; inLen: int;
       off = pos + RecordHeaderLen
       len = 2
     elif c.rd.live:
-      if hsNow != nil and hsNow.skipEarly:
-        hsNow.skipEarly = false                  # opened above: the client's own records now
-      elif ct != ctApplicationData:
+      if ct != ctApplicationData:
         r.consumed = pos
         return fail(c, alUnexpectedMessage, outp, outCap, r)
       else:
