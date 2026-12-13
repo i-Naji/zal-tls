@@ -78,6 +78,9 @@ proc openSideRecord*(t: TlsTrafficPtr; buf: Bytes; off, count: int;
 proc processSideHandshake*(t: TlsTrafficPtr; buf: Bytes; count: int): int =
   result = handshakeRecord(t.conn, buf, count)
 
+proc sideHasPartialHandshake*(t: TlsTrafficPtr): bool {.inline.} =
+  result = hasPartialHandshake(t.conn)
+
 proc resumed*(t: TlsTrafficPtr): bool = t.conn.resumed
 proc earlyAccepted*(t: TlsTrafficPtr): bool = t.conn.earlyAccepted
 proc echAccepted*(t: TlsTrafficPtr): bool = t.conn.echAccepted

@@ -60,7 +60,7 @@ template tlsHandshake*(r: Relay; t: TlsTrafficPtr; sock: cint; into: DirectionPt
     let hsOutDir = into
     hsIn.src = sock
     let hsOut = BufCap - HsOutRoom
-    let hsDeadline = afterMs(r.timeoutMs)
+    let hsDeadline = limit(r.timeoutMs, never)
     var hsRes = 0
     var hsR = default(StepResult)
     hsIn.nspans = 0
@@ -174,7 +174,7 @@ template useKtls*(r: Relay; reader, writer: DirectionPtr; t: TlsTrafficPtr; sock
     outcome = ktlsUser
     let kuSrc = reader
     let kuDst = writer
-    let kuDeadline = afterMs(r.timeoutMs)
+    let kuDeadline = limit(r.timeoutMs, never)
     var kuRes = 0
     var kuGo = ktlsAttach(sock) == 0
     while kuGo:
@@ -221,9 +221,10 @@ template tlsReadPlain*(r: Relay; t: TlsTrafficPtr; want: int; plainOff, plainLen
     plainLen = 0
     let rpD = addr r.a
     let rpB = dirBuf(rpD)
-    let rpDeadline = afterMs(r.timeoutMs)
+    let rpDeadline = limit(r.timeoutMs, never)
     var rpEnd = -1
     var rpRes = 0
+    var rpEmpty = 0
     # 0-RTT the handshake kept (spans, in order): the start of the plaintext.
     var rpI = 0
     while rpI < rpD.nspans:
@@ -260,13 +261,18 @@ template tlsReadPlain*(r: Relay; t: TlsTrafficPtr; want: int; plainOff, plainLen
       if openSideRecord(t, rpB, rpD.off, rpN, rpTyp, rpOff, rpLen) != 0: break
       rpD.off = rpD.off + rpN
       if rpTyp == 23:
+        if sideHasPartialHandshake(t): break
         if rpLen > 0:
+          rpEmpty = 0
           if rpEnd < 0:
             plainOff = rpOff
             rpEnd = rpOff + rpLen
           else:
             moveMem(bufAt(rpD, rpEnd), bufAt(rpD, rpOff), rpLen)
             rpEnd = rpEnd + rpLen
+        else:
+          rpEmpty = rpEmpty + 1
+          if rpEmpty > 32: break
       elif rpTyp == 22:
         if processSideHandshake(t, at(rpB, rpOff), rpLen) != 0: break
       else:
