@@ -59,7 +59,7 @@ when defined(linux):
         fdSendInline(nativeHandle(destination.tcp), destination.tcp.timeoutMs,
                      addr buffer[offset], count - offset, deadline, sent, tok)
         if sent <= 0:
-          result.error = if sent < 0: sent else: -1
+          result.error = fail(destination, if sent < 0: sent else: -1)
           return
         offset = offset + sent
         result.bytes = result.bytes + sent
@@ -282,6 +282,7 @@ proc copyFromKernel*(source: TlsStreamPtr; destination: TcpStreamPtr;
           result.error = fail(source, TlsTruncated)
           return
         if count > 0:
+          appDataIn(source.conn)
           inPipe = count
         elif count == -5:                 # EIO: an authenticated control record
           let cold = kernelReceiveBuffered(source, destination, pipe[0], 0, false, true, deadline, tok)
@@ -384,6 +385,8 @@ proc relayKernel*(plain: TcpStreamPtr; tls: TlsStreamPtr; deadline = never;
       interrupt(plain)
       interrupt(tls)
     # Once a child owns state, cancellation cannot bypass its acknowledgement.
-    discard wait(addr state.completed, never)
+    while not isSet(addr state.completed):
+      discard wait(addr state.completed, afterMs(CloseWaitMs))
+      if not isSet(addr state.completed): yieldNow()
     result.fromTls = state.fromTls
     dealloc(state)
