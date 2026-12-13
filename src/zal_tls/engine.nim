@@ -42,6 +42,7 @@ type
 proc `=destroy`(o: var Conn) =
   records.release(addr o.c)
   if o.inb.len > 0: wipeBytes(addr o.inb[0], o.inb.len)
+  `=destroy`(o.inb)
 
 proc `=wasMoved`(o: var Conn) {.nodestroy, inline.} =
   zeroMem(addr o, sizeof(o))
@@ -140,7 +141,9 @@ method recordsIn*(e: ZalTlsEngine; src: openArray[char]; used: var int) {.raises
 method recordsOut*(e: ZalTlsEngine; dest: var string) {.raises.} =
   if e.started and not e.failed: drive(e)
   if e.ready and not e.failed and not e.closeSent and
-      (e.pendingLimit == 0 or e.sealed.len <= e.pendingLimit - OutCap): control(e)
+      (e.pendingLimit == 0 or e.sealed.len <= e.pendingLimit - OutCap):
+    control(e)
+    if e.failed: raise OutOfMemError
   if e.sealed.len > 0:
     if dest.len == 0: dest = move e.sealed
     else: dest.add e.sealed
@@ -152,6 +155,7 @@ method appIn*(e: ZalTlsEngine; src: openArray[char]; used: var int) {.raises.} =
   while used < src.len:
     if e.pendingLimit > 0 and e.sealed.len > e.pendingLimit - OutCap: return
     control(e)
+    if e.failed: raise OutOfMemError
     let room = if e.pendingLimit == 0: MaxPlaintext else: e.pendingLimit - e.sealed.len - RecordOverhead
     let n = min(min(MaxPlaintext, room), src.len - used)
     if n <= 0: return
@@ -192,7 +196,9 @@ method close*(e: ZalTlsEngine) {.raises.} =
     if e.pendingLimit > 0 and e.sealed.len > e.pendingLimit - OutCap:
       raise BadOperation
     control(e)
+    if e.failed: raise OutOfMemError
     put(e, records.close(addr e.conn.c, bytesOf(e.outb), e.outb.len))
+    if e.failed: raise OutOfMemError
     e.closeSent = true
 
 method isConnected*(e: ZalTlsEngine): bool = e.ready and not e.failed
