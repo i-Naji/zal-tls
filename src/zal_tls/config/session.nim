@@ -283,7 +283,7 @@ proc readStr8(r: var Reader): string =
 proc ticketSeal(ctx: nil pointer; st: ptr SessionState; outp: var seq[byte]): bool {.nimcall.} =
   result = false
   let t = cast[nil ptr KeyedTicketer](ctx)
-  if t == nil or not t.initialized or st.alpn.len > 255 or st.serverName.len > 255 or st.clientLeaf.len > MaxClientLeaf or
+  if t == nil or not t.initialized or st.psk.n <= 0 or st.psk.n > 48 or st.alpn.len > 255 or st.serverName.len > 255 or st.clientLeaf.len > MaxClientLeaf or
      st.scope.len > 255:
     return
   var body = newSeq[byte](TicketHead + 1 + 2 + 1 + 48 + 8 + 8 + 12 + 2 + 512 + 2 + st.clientLeaf.len + 1 + st.scope.len + AeadTagLen)
@@ -374,6 +374,7 @@ proc readState(body: var seq[byte]; clen: int; st: var SessionState): bool =
     copyMem(addr st.scope[0], sc.here, sc.left)
     skip(sc, sc.left)
   result = r.ok and r.atEnd
+  if not result: wipe(st.psk)
 
 
 proc ticketOpen(ctx: nil pointer; ticket: Bytes; n: int; st: var SessionState): bool {.nimcall.} =

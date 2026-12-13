@@ -200,23 +200,38 @@ proc loadCertifiedKey*(chainPem, keyPem: string; ck: var CertifiedKey): string =
     result = "the key does not belong to the first certificate"
   else:
     ck.key = key
+    var derOk = true
     for c in certs:
       var der: seq[byte] = @[]
       certDerOf(c, der)
+      if der.len == 0:
+        derOk = false
+        break
       ck.chain.add der
-    for s in [sigEd25519, sigEcdsaP256Sha256, sigEcdsaP384Sha384, sigRsaPssSha256, sigRsaPssSha384]:
-      if matches(s, key): ck.schemes.add s
-    result = if ck.schemes.len == 0: "the key has no TLS 1.3 signature scheme" else: ""
+    if not derOk:
+      release(ck)
+      result = "could not encode certificate as DER"
+    else:
+      for s in [sigEd25519, sigEcdsaP256Sha256, sigEcdsaP384Sha384, sigRsaPssSha256, sigRsaPssSha384]:
+        if matches(s, key): ck.schemes.add s
+      if ck.schemes.len == 0:
+        release(ck)
+        result = "the key has no TLS 1.3 signature scheme"
+      else:
+        result = ""
   for c in certs: release(c)
 
 proc chainVerify(roots: Roots; chain: ptr seq[seq[byte]]; host: string; atUnix: int64;
                  purpose: CertPurpose): int =
-  if chain[].len == 0: return alDecodeError
+  if chain[].len == 0 or chain[][0].len == 0: return alDecodeError
   let leaf = certDer(cast[Bytes](addr chain[][0][0]), chain[][0].len)
   if leaf == nil: return alBadCertificate
   var inter: seq[Cert] = @[]
   var ok = true
   for i in 1 ..< chain[].len:
+    if chain[][i].len == 0:
+      ok = false
+      continue
     let c = certDer(cast[Bytes](addr chain[][i][0]), chain[][i].len)
     if c == nil: ok = false
     else: inter.add c
@@ -286,7 +301,11 @@ proc newEchKey*(configId: int; publicName: string; maxNameLen = 32; entropy: Ent
   result.config = newSeq[byte](64 + publicName.len)
   var w = initWriter(bytesOf(result.config), 0, result.config.len)
   writeEchConfig(w, configId, ptrOf(pub), publicName, maxNameLen)
-  result.config.setLen(if w.ok: w.pos else: 0)
+  if not w.ok:
+    wipeBytes(ptrOf(result.priv), result.priv.len)
+    result.config.setLen(0)
+    return
+  result.config.setLen(w.pos)
   result.retry = true
 
 proc echConfigList*(keys: seq[EchKey]; retryOnly = false): seq[byte] =

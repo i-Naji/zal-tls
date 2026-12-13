@@ -35,6 +35,7 @@ proc install*(p: var Protection; suite: Suite; secret: Secret): bool =
   result = trafficKeys(suite, secret, ptrOf(key), ptrOf(p.iv)) and
     init(p.aead, aeadOf(suite), ptrOf(key), keyLen(aeadOf(suite)))
   wipeBytes(addr key[0], key.len)
+  if not result: wipeBytes(addr p.iv[0], p.iv.len)
   p.live = result
 
 proc nonce(p: Protection; n: var array[12, byte]) =
@@ -69,9 +70,9 @@ proc sealRecord*(p: var Protection; buf: Bytes; off, len: int;
   ## Protect the plaintext at buf[off+5 ..< off+5+len]: writes the header at
   ## `off`, the inner type and `pad` zeros after the plaintext, then the
   ## tag. The record's length, or 0 (no keys, too long, sequence spent).
-  let inner = len + 1 + pad
-  if not p.live or len < 0 or pad < 0 or inner > MaxPlaintext + 1 or p.seq == high(uint64):
+  if not p.live or len < 0 or pad < 0 or len > MaxPlaintext or pad > MaxPlaintext - len or p.seq == high(uint64):
     return 0
+  let inner = len + 1 + pad
   let body = off + RecordHeaderLen
   buf[body + len] = byte(ctype)
   for i in 0 ..< pad:

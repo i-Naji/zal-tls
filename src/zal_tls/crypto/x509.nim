@@ -98,9 +98,13 @@ proc certsPem*(pem: openArray[char]; outp: var seq[Cert]): int =
 
 proc certDer*(der: Bytes; len: int): nil Cert =
   ## Exactly one DER certificate: trailing bytes are refused.
+  if len <= 0: return nil
   var p = cast[ptr ConstU8](der)
   let c = d2i_X509(nil, addr p, clong(len))
-  if c != nil and cast[int](p) - cast[int](der) != len:
+  if c == nil:
+    ERR_clear_error()
+    return nil
+  if cast[int](p) - cast[int](der) != len:
     X509_free(c)
     return nil
   result = c
@@ -120,6 +124,7 @@ proc notAfter*(c: Cert): int64 =
 proc publicKey*(c: Cert): nil PublicKey =
   ## The certificate's public key (owned).
   result = X509_get_pubkey(c)
+  if result == nil: ERR_clear_error()
 
 proc subjectDer*(c: Cert): seq[byte] =
   ## The certificate's subject name, DER (a CA's name for certificate_authorities).
@@ -163,6 +168,7 @@ proc rootCount*(r: Roots): int =
 proc addRoot*(r: Roots; c: Cert): bool =
   ## Trust `c` (the store keeps its own reference).
   result = X509_STORE_add_cert(r, c) == 1
+  if not result: ERR_clear_error()
 
 proc verifyChain*(r: Roots; leaf: Cert; chain: openArray[Cert]; host: openArray[char];
                   atUnix: int64; purpose = cpServer): VerifyResult =
@@ -185,8 +191,15 @@ proc verifyChain*(r: Roots; leaf: Cert; chain: openArray[Cert]; host: openArray[
     let which = if purpose == cpServer: PurposeSslServer else: PurposeSslClient
     X509_VERIFY_PARAM_set_hostflags(p, NeverCheckSubject)
     # A name AWS-LC refuses to set (an embedded NUL) must not mean "no name check".
+    var hasNul = false
+    for ch in host:
+      if ch == '\0':
+        hasNul = true
+        break
     var named = host.len == 0
-    if not named and isIpLiteral(host):
+    if hasNul:
+      named = false
+    elif not named and isIpLiteral(host):
       var z = newString(host.len)       # NUL-terminated copy for the C call
       for i in 0 ..< host.len: z[i] = host[i]
       named = X509_VERIFY_PARAM_set1_ip_asc(p, z.toCString) == 1
